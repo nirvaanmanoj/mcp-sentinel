@@ -26,9 +26,6 @@ special code: they connect to Sentinel's URL instead of the tool server's.
 
 ## Life of a tool call
 
-Everything here works today except the audit store (steps 6 and 8), which is milestone 5. Until then,
-decisions and outcomes go to the log.
-
 1. **Authenticate.** API key → user → role. Failure: HTTP 401.
 2. **Identify the tool.** Unknown tools are denied.
 3. **Normalise.** Fill in the schema's defaults and make paths canonical, so `/public/../secret` is
@@ -96,6 +93,22 @@ stateDiagram-v2
 Administrators may approve calls made with their own keys. A rule that requires a second person would
 suit larger teams, but would lock out an installation with one administrator.
 
+### Audit log
+
+- **No record, no call.** The event is committed before anything is forwarded. If that fails, so does
+  the call. Approvals and administrative changes commit together with their event.
+- **Append-only.** Database triggers refuse `UPDATE`, `DELETE` and `TRUNCATE`. A call's outcome is
+  therefore a second row in `audit_outcomes`. If it goes missing, the event shows `unknown`.
+- **Redaction keeps what is known to be safe** rather than hunting for secrets: paths, numbers and
+  flags stay, other values become a description such as `[text, 27 characters]`. Validation messages
+  never quote values, and database errors never include them in the application log.
+- **Events copy names instead of linking to them**, so renaming or deleting something does not alter
+  its history.
+
+Limit: the application's database role also runs the migrations, so it owns these tables. Ordinary
+statements are refused, but someone holding the database password could remove the triggers first.
+Running the application as a second role that does not own the tables would close this.
+
 ## Decisions
 
 **One backend process for gateway and API.** They share policies, approvals and the database, and
@@ -158,8 +171,9 @@ SQLite behaves differently.
 | `api_keys` | Agent credentials: hash, display prefix, expiry, revocation, last use. |
 | `policies` | Rules for tool calls. A starting set is inserted once, by the migration. |
 | `approval_requests` | Held calls: arguments, status, who decided, result. |
+| `audit_events` | What happened, who did it, the decision and why. Append-only. |
+| `audit_outcomes` | How a forwarded call ended and how long it took. Append-only. |
 
-Planned: `audit_events` (M5).
 
 ## Repository structure
 
@@ -175,7 +189,7 @@ backend/
     gateway/         MCP endpoint, argument checks, tool server client
     policy/          policy engine (pure) and its database loader
     approvals/       held calls and their state changes
-    audit/           (M5)
+    audit/           redaction, recording and searching events
   src/sentinel_sandbox/  virtual-filesystem MCP server, its own process
   migrations/        Alembic
   tests/

@@ -10,8 +10,8 @@ language model decides what is safe.
 
 > **Status: early development.** Agents can connect through the gateway, which authenticates them,
 > applies configurable policies, holds sensitive calls for human approval and forwards permitted ones
-> to a sandbox. The audit log and dashboard are not built yet, so approvals go through the API for
-> now. See the [roadmap](docs/ROADMAP.md).
+> to a sandbox, recording everything in an append-only audit log. The dashboard is not built yet, so
+> approvals go through the API for now. See the [roadmap](docs/ROADMAP.md).
 
 ## Run it locally
 
@@ -80,6 +80,14 @@ with `GET /api/v1/approvals?status=pending` and decides with
 was shown, at most once. Requests expire after an hour by default. The agent follows up with the
 `sentinel_check_approval` tool.
 
+## Audit log
+
+Every tool call, approval and administrative change is recorded, including refused and failed calls.
+Search with `GET /api/v1/audit/events` (filters: `search`, `decision`, `execution`, `actor`, `tool`,
+`action`, `approval_id`, `since`, `until`) and get totals from `GET /api/v1/audit/summary`.
+Administrators see everything; others see what concerns their own agents. Argument values other than
+paths, numbers and flags are never stored in the log.
+
 ## Development
 
 You need [uv](https://docs.astral.sh/uv/) and PostgreSQL with a database whose name ends in
@@ -104,6 +112,7 @@ set.
 - Password guessing is limited per account.
 - Policy decisions come from a pure function with no model, network or clock involved.
 - Paths are resolved before they are judged, and the judged version is the one forwarded.
+- No call runs without an audit record, and the database refuses to change or delete records.
 - An approved call runs at most once, and only if it is still permitted at that moment.
 - Unknown tools, invalid arguments and undeclared arguments are refused before reaching a tool.
 - The agent's key is never passed on to the tool server.

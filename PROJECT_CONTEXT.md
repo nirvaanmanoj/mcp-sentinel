@@ -9,9 +9,9 @@ their MCP tool calls, asks humans to approve sensitive ones, and audits everythi
 ## Status
 
 - **Done:** M0 foundation; M1 backend, database, authentication; M2 sandbox and gateway;
-  M3 policy engine; M4 human approval.
-- **Next:** M5, audit log.
-- **Last verified commit:** `cb77640` (see `git log` for anything newer).
+  M3 policy engine; M4 human approval; M5 audit log.
+- **Next:** M6, dashboard.
+- **Last verified commit:** `e83fda3` (see `git log` for anything newer).
 - **GitHub:** https://github.com/nirvaanmanoj/mcp-sentinel, default branch `main`. CI runs on every push.
 - **Deployment:** none. URLs: none.
 
@@ -36,13 +36,15 @@ jsonschema. To add in M6: React, Vite, Tailwind.
   `policy/matching.py` wildcards · `policy/resources.py` defaults and canonical paths ·
   `policy/store.py` loads from the database
 - `approvals/store.py` every approval state change
+- `audit/recorder.py` writes events · `audit/redaction.py` what may be kept · `audit/queries.py`
+  search, visibility, totals
 - `api/` routes, `schemas.py`, `dependencies.py` · `db/models.py` tables
 
 `backend/src/sentinel_sandbox/` is the separate sandbox program (`start-sandbox.sh`, port 8001 in
 Compose). `examples/agent.py` is a demo client.
 
 **Tables:** `users`, `user_sessions`, `api_keys` (migration `0001`); `policies` with six defaults (`0002`);
-`approval_requests` (`0003`).
+`approval_requests` (`0003`); `audit_events`, `audit_outcomes` with append-only triggers (`0004`).
 
 ## API (`/api/v1` unless noted)
 
@@ -57,6 +59,7 @@ Compose). `examples/agent.py` is a demo client.
 | `POST /policies`, `PUT, DELETE /policies/{id}` | Admin |
 | `GET /approvals`, `GET /approvals/{id}` | Admin (all), others (own) |
 | `POST /approvals/{id}/approve`, `/reject` | Admin |
+| `GET /audit/events`, `GET /audit/summary` | Admin (all), others (own) |
 | `GET /gateway/identity` | API key |
 | `/mcp` (no prefix; MCP Streamable HTTP) | API key |
 
@@ -74,7 +77,7 @@ Interactive docs: `/docs`.
 ```bash
 uv sync
 uv run ruff check . ../examples && uv run ruff format --check . ../examples && uv run mypy && uv run pytest
-uv run alembic revision --autogenerate --rev-id 0004 -m "description"
+uv run alembic revision --autogenerate --rev-id 0005 -m "description"
 ```
 
 Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full stack: see README.
@@ -92,17 +95,19 @@ Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full st
   can block that login for up to a minute at a time.
 - No password reset by an administrator.
 - Reactivating a user also re-enables their unrevoked API keys.
-- User and key administration is not audited. Policy changes are logged with the user, not stored.
+- The application's database role owns the audit tables, so it could remove their triggers. Use a
+  separate role in M8.
+- Logins, failed logins and `sentinel_check_approval` calls are not audited.
+- Paths are stored in full in the audit log. Audit events are never deleted.
 
-## Next steps (M5)
+## Next steps (M6)
 
-1. `audit_events` table: request ID, user, key, tool, paths, policy, decision, reason, outcome,
-   duration, error, approval ID. Redact argument values that may hold secrets.
-2. Write the event *before* forwarding, and do not forward if that fails. Record the outcome after.
-3. Record approvals, rejections, and policy, user and key changes with who made them.
-4. Protect events from change: a trigger that refuses UPDATE and DELETE, and a database role for the
-   application without those rights. Outcomes therefore need their own rows, not updates.
-5. Search and filter API (decision, user, tool, time) plus totals for the dashboard.
+1. `frontend/`: React, TypeScript, Vite, Tailwind. Add lint, type check, tests and build to CI.
+2. Login, and a session kept only as long as needed. Every view handles loading, empty and error.
+3. Overview (`/audit/summary`, recent events), approvals queue with exact arguments and
+   approve/reject, audit search with paging (`next_before`), policies with the dry run.
+4. Users, and API keys (shown once). Hide what the role cannot do; the API still enforces it.
+5. Playwright check of approve and reject against the full stack.
 
 MCP SDK v2 traps:
 
