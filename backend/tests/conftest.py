@@ -1,0 +1,125 @@
+"""Tests run against a real PostgreSQL database, because constraints and locks matter here."""
+
+import os
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI
+from httpx2 import ASGITransport, AsyncClient
+from pydantic import SecretStr
+from sqlalchemy import make_url, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from sentinel.auth.credentials import hash_password
+from sentinel.config import Environment, Settings
+from sentinel.db.models import Role, User
+from sentinel.main import create_app
+
+PASSWORD = "correct-horse-battery"
+
+
+@dataclass
+class Account:
+    """A user plus the headers that authenticate as them."""
+
+    id: str
+    email: str
+    headers: dict[str, str]
+
+
+AccountFactory = Callable[..., Awaitable[Account]]
+
+
+@pytest.fixture(scope="session")
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture(scope="session")
+def settings() -> Settings:
+    url = os.environ.get(
+        "TEST_DATABASE_URL", "postgresql://sentinel:sentinel@localhost/sentinel_test"
+    )
+    if not (make_url(url).database or "").endswith("_test"):
+        pytest.exit("TEST_DATABASE_URL must name a database ending in _test: tests erase it")
+    return Settings(
+        _env_file=None,
+        environment=Environment.TEST,
+        database_url=SecretStr(url),
+        cors_origins=["https://dashboard.example.com"],
+    )
+
+
+@pytest.fixture(scope="session")
+def alembic_config(settings: Settings) -> Config:
+    config = Config(Path(__file__).parent.parent / "alembic.ini")
+    config.attributes["database_url"] = settings.database_url.get_secret_value()
+    return config
+
+
+@pytest.fixture(scope="session")
+def migrated_database(alembic_config: Config) -> None:
+    command.upgrade(alembic_config, "head")
+    command.downgrade(alembic_config, "base")
+    command.upgrade(alembic_config, "head")
+
+
+@pytest.fixture
+async def app(settings: Settings, migrated_database: None) -> AsyncIterator[FastAPI]:
+    app = create_app(settings)
+    async with app.state.engine.begin() as connection:
+        await connection.execute(text("TRUNCATE users, user_sessions, api_keys"))
+    yield app
+    await app.state.engine.dispose()
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield client
+
+
+@pytest.fixture
+async def db(app: FastAPI) -> AsyncIterator[AsyncSession]:
+    async with app.state.session_factory() as session:
+        yield session
+
+
+@pytest.fixture
+def make_account(client: AsyncClient, db: AsyncSession) -> AccountFactory:
+    async def make(role: Role, email: str | None = None) -> Account:
+        email = email or f"{role}@example.com"
+        user = User(
+            email=email,
+            display_name=role.title(),
+            password_hash=await hash_password(PASSWORD),
+            role=role,
+        )
+        db.add(user)
+        await db.commit()
+        response = await client.post(
+            "/api/v1/auth/login", json={"email": email, "password": PASSWORD}
+        )
+        token = response.json()["access_token"]
+        return Account(str(user.id), email, {"Authorization": f"Bearer {token}"})
+
+    return make
+
+
+@pytest.fixture
+async def admin(make_account: AccountFactory) -> Account:
+    return await make_account(Role.ADMIN)
+
+
+@pytest.fixture
+async def developer(make_account: AccountFactory) -> Account:
+    return await make_account(Role.DEVELOPER)
+
+
+@pytest.fixture
+async def viewer(make_account: AccountFactory) -> Account:
+    return await make_account(Role.VIEWER)
