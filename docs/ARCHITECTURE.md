@@ -24,12 +24,15 @@ flowchart LR
 To the agent, Sentinel is an MCP server. To the tools, it is an MCP client. Agents need no
 special code: they connect to Sentinel's URL instead of the tool server's.
 
-## Life of a tool call *(planned, milestones 2–5)*
+## Life of a tool call
+
+Steps 1, 2, 3 and forwarding work today. Steps 4 to 6, approvals and stored outcomes are planned
+(milestones 3–5); until then, outcomes go to the log.
 
 1. **Authenticate.** API key → user → role. Failure: HTTP 401.
 2. **Identify the tool.** Unknown tools are denied.
 3. **Validate arguments** against the tool's JSON Schema. The MCP SDK v2 advertises schemas but
-   does not enforce them, so the gateway must.
+   does not enforce them, so the gateway does. Arguments the schema does not declare are refused.
 4. **Normalise resources.** Paths are made canonical *before* matching, so `/public/../secret`
    is judged as `/secret`. The canonical value is also what gets forwarded.
 5. **Evaluate policy** to get ALLOW, DENY or REQUIRE_APPROVAL, with a reason.
@@ -83,6 +86,23 @@ policies.
 authorization server. API keys plug into the same SDK hook (`TokenVerifier`), so OAuth can be added
 without changing the pipeline. Clients that support only OAuth cannot connect until then.
 
+**A tool server cannot steer the gateway.** Its schemas are input from another system. A schema that
+cannot be evaluated blocks its tool, remote `$ref` URLs are never fetched, and duplicate tool names
+are refused.
+
+**No credential passthrough.** The gateway calls the tool server with its own secret, never the
+agent's key. The sandbox accepts only that secret, so an agent cannot go around the gateway.
+
+**A connection per operation.** Each call to the tool server opens its own MCP connection. This costs
+a little time, but a dropped connection or a sleeping host affects one call rather than all agents.
+Calls are never retried, because a lost answer does not prove the tool did not run.
+
+**The sandbox ships in the backend image.** It is a separate program and process that shares no
+code with the gateway, but one image and lockfile are simpler to build and deploy than two.
+
+**The sandbox refuses ambiguous paths.** `/a/../b` and `//b` are errors, so each file has exactly one
+name and a policy cannot be fooled by another spelling.
+
 **Low-level MCP `Server`.** It passes downstream tool schemas through exactly, where the
 decorator API would derive new ones from Python functions.
 
@@ -110,13 +130,14 @@ backend/
     api/             HTTP routes, schemas, dependencies
     auth/            credentials, permissions, throttling
     db/              models and engine
-    gateway/         (M2) MCP server, downstream client, pipeline
+    gateway/         MCP endpoint, argument checks, tool server client
     policy/          (M3) policy engine, no I/O
     approvals/       (M4)
     audit/           (M5)
+  src/sentinel_sandbox/  virtual-filesystem MCP server, its own process
   migrations/        Alembic
   tests/
-sandbox/             (M2) virtual-filesystem MCP server, its own process
+examples/            an agent that connects through the gateway
 frontend/            (M6) React dashboard
 docs/
 ```

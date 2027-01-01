@@ -8,8 +8,9 @@ makes. Sentinel puts a checkpoint in the middle: it identifies the caller, appli
 asks a human about sensitive operations, and records what happened. The rules are deterministic. No
 language model decides what is safe.
 
-> **Status: early development.** The backend foundation works: accounts, roles, API keys and login.
-> The gateway itself is next, so Sentinel does not yet intercept tool calls. See the
+> **Status: early development.** Agents can connect through the gateway, which authenticates them,
+> checks every call against the tool's schema and forwards valid ones to a sandbox. Policies, human
+> approval and the audit log are not built yet, so **any valid key can use every tool**. See the
 > [roadmap](docs/ROADMAP.md).
 
 ## Run it locally
@@ -29,6 +30,24 @@ docker compose up --build
 
 Open <http://localhost:8000/docs> to explore the API. Log in with `POST /api/v1/auth/login`, then
 paste the token into **Authorize**.
+
+## Connect an agent
+
+Create a key with `POST /api/v1/api-keys`, then run the example agent (needs
+[uv](https://docs.astral.sh/uv/)):
+
+```bash
+cd backend
+SENTINEL_API_KEY=mcps_... uv run python ../examples/agent.py
+```
+
+It lists and reads files in the sandbox, then shows two invalid calls being refused. Any MCP client
+that supports Streamable HTTP and custom headers can connect the same way:
+
+- URL: `http://localhost:8000/mcp`
+- Header: `Authorization: Bearer mcps_...`
+
+The sandbox's files exist only in memory. It never touches real files, and restarting it resets them.
 
 ## Development
 
@@ -52,10 +71,12 @@ set.
   key is shown once.
 - Revoking a key, deactivating a user or changing a role takes effect on the next request.
 - Password guessing is limited per account.
+- Unknown tools, invalid arguments and undeclared arguments are refused before reaching a tool.
+- The agent's key is never passed on to the tool server.
 
 [Architecture and design decisions](docs/ARCHITECTURE.md)
 
 ## Built with
 
-Python, FastAPI, SQLAlchemy, PostgreSQL and Docker. The official MCP Python SDK and a React
-dashboard are coming next.
+Python, FastAPI, SQLAlchemy, PostgreSQL, Docker and the official MCP Python SDK. A React
+dashboard is planned.
