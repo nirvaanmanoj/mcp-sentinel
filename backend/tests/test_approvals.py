@@ -104,6 +104,7 @@ async def test_scenario_3_sensitive_call_waits(
     assert shown["requested_by"] == "developer@example.com"
     assert shown["tool"] == "delete_file"
     assert shown["arguments"] == {"path": REPORT}
+    assert shown["arguments_text"] == f'{{\n  "path": "{REPORT}"\n}}'
     assert shown["policy"] == "Approve deletions"
     assert "Still waiting" in text_of(await agent.check(request_id))
     assert exists(files)

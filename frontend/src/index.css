@@ -1,0 +1,64 @@
+@import 'tailwindcss';
+
+:root {
+  color-scheme: light dark;
+  --canvas: #f3f5f6;
+  --surface: #ffffff;
+  --sunken: #eceff1;
+  --line: #d5dbde;
+  --ink: #16212a;
+  --muted: #55646e;
+  --accent: #15607a;
+  --on-accent: #ffffff;
+  --good: #1a7a32;
+  --warn: #9a5b00;
+  --bad: #b8282f;
+  --mark: #ffe08a;
+  --on-mark: #16212a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0f161b;
+    --surface: #172027;
+    --sunken: #0b1115;
+    --line: #2d3a43;
+    --ink: #e6ecef;
+    --muted: #9dadb7;
+    --accent: #6fbfd8;
+    --on-accent: #0b1a20;
+    --good: #5ec878;
+    --warn: #e3a748;
+    --bad: #f0868a;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-mark: var(--mark);
+  --color-on-mark: var(--on-mark);
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+  button:not(:disabled),
+  select,
+  summary {
+    cursor: pointer;
+  }
+}

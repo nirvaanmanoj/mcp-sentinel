@@ -4,6 +4,7 @@ Responses are built from these models, never from database rows directly, so a c
 password_hash cannot leak by being forgotten.
 """
 
+import json
 import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -151,6 +152,10 @@ class ApprovalOut(ResponseModel):
     api_key_name: str
     tool: str
     arguments: dict[str, Any]
+    arguments_text: str = Field(
+        description="The arguments as JSON text, to show a person exactly what would run. "
+        "Browsers round large numbers when they parse `arguments`."
+    )
     policy: str | None
     reason: str
     created_at: datetime
@@ -170,6 +175,7 @@ class ApprovalOut(ResponseModel):
             api_key_name=row.api_key.name,
             tool=row.tool,
             arguments=row.arguments,
+            arguments_text=json.dumps(row.arguments, indent=2, ensure_ascii=False),
             policy=row.policy,
             reason=row.reason,
             created_at=row.created_at,
