@@ -5,6 +5,7 @@ import { useAuth } from '../auth'
 import {
   Badge,
   Button,
+  Card,
   Confirm,
   Dialog,
   DialogButtons,
@@ -14,6 +15,7 @@ import {
   Loaded,
   Page,
   Problem,
+  Section,
   Select,
   Table,
   Time,
@@ -117,6 +119,14 @@ export function ApiKeys() {
           )
         }
       </Loaded>
+      <Section title="Connect an agent">
+        <Card>
+          <p className="mb-3 text-sm">
+            Any MCP client that can send a header works. Give it these settings:
+          </p>
+          <Connection />
+        </Card>
+      </Section>
       {creating && <NewKey onClose={() => setCreating(false)} />}
       {revoking && <RevokeKey apiKey={revoking} onClose={() => setRevoking(null)} />}
     </Page>
@@ -247,13 +257,7 @@ function ShowKey({ secret, onClose }: { secret: string; onClose: () => void }) {
             {copied === false && 'Could not copy. Select the key and copy it yourself.'}
           </span>
         </div>
-        <Facts
-          items={[
-            ['Server URL', <code>{API_URL}/mcp</code>],
-            ['Transport', 'Streamable HTTP'],
-            ['Header', <code>Authorization: Bearer YOUR_KEY</code>],
-          ]}
-        />
+        <Connection />
       </div>
       <DialogButtons>
         <Button kind="primary" onClick={onClose}>
@@ -263,3 +267,13 @@ function ShowKey({ secret, onClose }: { secret: string; onClose: () => void }) {
     </Dialog>
   )
 }
+
+const Connection = () => (
+  <Facts
+    items={[
+      ['Server URL', <code className="break-all">{API_URL}/mcp</code>],
+      ['Transport', 'Streamable HTTP'],
+      ['Header', <code className="break-all">Authorization: Bearer YOUR_KEY</code>],
+    ]}
+  />
+)

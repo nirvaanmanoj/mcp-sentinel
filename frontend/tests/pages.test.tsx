@@ -207,7 +207,8 @@ test('a new key is shown once and then forgotten', async () => {
   const { changes } = open('/api-keys', 'developer', {
     'POST /api-keys': () => ({ status: 201, body: { ...key, name: 'new agent', key: secret } }),
   })
-  await user.click(await screen.findByRole('button', { name: 'New key' }))
+  expect(await screen.findByText('http://localhost:8000/mcp')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'New key' }))
   await user.type(screen.getByLabelText('Name'), 'new agent')
   await user.click(screen.getByRole('button', { name: 'Create key' }))
   expect(await screen.findByLabelText('API key')).toHaveTextContent(secret)
