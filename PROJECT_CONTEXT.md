@@ -66,7 +66,7 @@ Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full st
   can block that login for up to a minute at a time.
 - No password reset by an administrator.
 - Reactivating a user also re-enables their unrevoked API keys.
-- User and key administration is logged but not yet audited.
+- User and key administration is not audited: access logs show the request but not who made it.
 
 ## Next steps (M2)
 
