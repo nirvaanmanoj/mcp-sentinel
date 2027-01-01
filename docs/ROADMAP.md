@@ -9,8 +9,8 @@ committed.
 | 1 | Backend, database, auth | Login, roles, users and API keys work in containers; secrets only hashed; negative tests | Done |
 | 2 | Sandbox and gateway | An SDK client lists and calls sandbox tools through `/mcp` with an API key; invalid arguments and keys refused; path escapes impossible | Done |
 | 3 | Policy engine | ALLOW, DENY and REQUIRE_APPROVAL with reasons, from database policies; default deny; traversal tests; policy API | Done |
-| 4 | Approvals | Nothing runs before approval; each approval runs once under concurrency; expiry; rejection | Next |
-| 5 | Audit log | Every call leaves an event, including failures; redaction; the application's database role cannot update or delete events | |
+| 4 | Approvals | Nothing runs before approval; each approval runs once under concurrency; expiry; rejection | Done |
+| 5 | Audit log | Every call leaves an event, including failures; redaction; the application's database role cannot update or delete events | Next |
 | 6 | Dashboard | Overview, logs, policies, approvals and configuration, all on live data | |
 | 7 | End-to-end tests | The five demo scenarios run in CI from a real MCP client | |
 | 8 | Deployment | Public URLs pass the same scenarios; data survives a redeploy | |

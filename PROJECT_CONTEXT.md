@@ -9,9 +9,9 @@ their MCP tool calls, asks humans to approve sensitive ones, and audits everythi
 ## Status
 
 - **Done:** M0 foundation; M1 backend, database, authentication; M2 sandbox and gateway;
-  M3 policy engine.
-- **Next:** M4, human approval.
-- **Last verified commit:** `2905cc7` (see `git log` for anything newer).
+  M3 policy engine; M4 human approval.
+- **Next:** M5, audit log.
+- **Last verified commit:** `cb77640` (see `git log` for anything newer).
 - **GitHub:** https://github.com/nirvaanmanoj/mcp-sentinel, default branch `main`. CI runs on every push.
 - **Deployment:** none. URLs: none.
 
@@ -29,17 +29,20 @@ jsonschema. To add in M6: React, Vite, Tailwind.
 - `auth/service.py` credentials to identities · `auth/credentials.py` hashing ·
   `auth/permissions.py` role permissions · `auth/throttle.py` password guessing limit
 - `gateway/endpoint.py` MCP server and key check at `/mcp` · `gateway/service.py` decides and
-  forwards each call (`assess`, then `call_tool`) · `gateway/arguments.py` schema validation ·
+  forwards each call (`assess`, `call_tool`, `run_approved`) · `gateway/approval_tool.py`
+  the `sentinel_check_approval` tool · `gateway/arguments.py` schema validation ·
   `gateway/tool_server.py` client to the tool server
 - `policy/engine.py` pure `evaluate()` · `policy/model.py` policy definition and validation ·
   `policy/matching.py` wildcards · `policy/resources.py` defaults and canonical paths ·
   `policy/store.py` loads from the database
+- `approvals/store.py` every approval state change
 - `api/` routes, `schemas.py`, `dependencies.py` · `db/models.py` tables
 
 `backend/src/sentinel_sandbox/` is the separate sandbox program (`start-sandbox.sh`, port 8001 in
 Compose). `examples/agent.py` is a demo client.
 
-**Tables:** `users`, `user_sessions`, `api_keys` (migration `0001`); `policies` with six defaults (`0002`).
+**Tables:** `users`, `user_sessions`, `api_keys` (migration `0001`); `policies` with six defaults (`0002`);
+`approval_requests` (`0003`).
 
 ## API (`/api/v1` unless noted)
 
@@ -52,6 +55,8 @@ Compose). `examples/agent.py` is a demo client.
 | `GET, POST /api-keys`, `DELETE /api-keys/{id}` | Admin (all keys), developer (own) |
 | `GET /policies`, `POST /policies/test` (dry run) | Session |
 | `POST /policies`, `PUT, DELETE /policies/{id}` | Admin |
+| `GET /approvals`, `GET /approvals/{id}` | Admin (all), others (own) |
+| `POST /approvals/{id}/approve`, `/reject` | Admin |
 | `GET /gateway/identity` | API key |
 | `/mcp` (no prefix; MCP Streamable HTTP) | API key |
 
@@ -60,7 +65,7 @@ Interactive docs: `/docs`.
 ## Environment variables
 
 `DATABASE_URL`, `TOOL_SERVER_URL`, `TOOL_SERVER_TOKEN` (required; the token also on the sandbox),
-`ENVIRONMENT`, `LOG_LEVEL`, `PATH_ARGUMENTS`, `CORS_ORIGINS`, `SESSION_TTL_HOURS`,
+`ENVIRONMENT`, `LOG_LEVEL`, `PATH_ARGUMENTS`, `APPROVAL_TTL_MINUTES`, `CORS_ORIGINS`, `SESSION_TTL_HOURS`,
 `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`. Container: `PORT`. Tests:
 `TEST_DATABASE_URL`.
 
@@ -69,14 +74,16 @@ Interactive docs: `/docs`.
 ```bash
 uv sync
 uv run ruff check . ../examples && uv run ruff format --check . ../examples && uv run mypy && uv run pytest
-uv run alembic revision --autogenerate --rev-id 0003 -m "description"
+uv run alembic revision --autogenerate --rev-id 0004 -m "description"
 ```
 
 Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full stack: see README.
 
 ## Known limitations
 
-- Calls needing approval are refused until M4.
+- Held calls keep their full arguments in the database, since the approver must see them.
+- Approval requests are never deleted.
+- An administrator can approve calls made with their own key.
 - Policies see only top-level text arguments named in `PATH_ARGUMENTS`.
 - Simultaneous edits to one policy: the last one wins, without a warning.
 - One tool server, set by environment variables. Its tool list is cached for 30 seconds.
@@ -87,16 +94,15 @@ Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full st
 - Reactivating a user also re-enables their unrevoked API keys.
 - User and key administration is not audited. Policy changes are logged with the user, not stored.
 
-## Next steps (M4)
+## Next steps (M5)
 
-1. `approval_requests` table: requester, key, tool, normalised arguments, policy, reason, status,
-   expiry, decider, decision time, result.
-2. In `GatewayService.call_tool`, REQUIRE_APPROVAL creates a request and returns its ID.
-3. Approve and reject endpoints for administrators. Approval claims the request with a conditional
-   `UPDATE`, so it can run only once.
-4. Before running: check expiry, that the key and user are still active, and the policies again
-   (a new DENY must win).
-5. A gateway tool for the agent to fetch the result, limited to its own requests.
+1. `audit_events` table: request ID, user, key, tool, paths, policy, decision, reason, outcome,
+   duration, error, approval ID. Redact argument values that may hold secrets.
+2. Write the event *before* forwarding, and do not forward if that fails. Record the outcome after.
+3. Record approvals, rejections, and policy, user and key changes with who made them.
+4. Protect events from change: a trigger that refuses UPDATE and DELETE, and a database role for the
+   application without those rights. Outcomes therefore need their own rows, not updates.
+5. Search and filter API (decision, user, tool, time) plus totals for the dashboard.
 
 MCP SDK v2 traps:
 

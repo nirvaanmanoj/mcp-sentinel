@@ -9,9 +9,9 @@ asks a human about sensitive operations, and records what happened. The rules ar
 language model decides what is safe.
 
 > **Status: early development.** Agents can connect through the gateway, which authenticates them,
-> applies configurable policies and forwards permitted calls to a sandbox. Human approval, the audit
-> log and the dashboard are not built yet, so calls that need approval are refused for now. See the
-> [roadmap](docs/ROADMAP.md).
+> applies configurable policies, holds sensitive calls for human approval and forwards permitted ones
+> to a sandbox. The audit log and dashboard are not built yet, so approvals go through the API for
+> now. See the [roadmap](docs/ROADMAP.md).
 
 ## Run it locally
 
@@ -41,8 +41,9 @@ cd backend
 SENTINEL_API_KEY=mcps_... uv run python ../examples/agent.py
 ```
 
-It reads a file, then shows calls being refused: one into a restricted area through a disguised path,
-one that needs human approval, and some that are invalid. Any MCP client
+It reads a file, then shows calls being refused, including one that reaches for a restricted area
+through a disguised path. Deleting a protected file needs approval, so the agent waits up to a minute
+for you to decide. Any MCP client
 that supports Streamable HTTP and custom headers can connect the same way:
 
 - URL: `http://localhost:8000/mcp`
@@ -71,6 +72,14 @@ Policies can also test arguments (`equals`, `contains`, `longer_than`). To see w
 call without running it, use `POST /api/v1/policies/test`. A new installation starts with six
 policies for the sandbox.
 
+## Approvals
+
+When a policy requires approval, the agent is told that its call is waiting. An administrator finds it
+with `GET /api/v1/approvals?status=pending` and decides with
+`POST /api/v1/approvals/{id}/approve` or `/reject`. On approval, Sentinel runs exactly the call that
+was shown, at most once. Requests expire after an hour by default. The agent follows up with the
+`sentinel_check_approval` tool.
+
 ## Development
 
 You need [uv](https://docs.astral.sh/uv/) and PostgreSQL with a database whose name ends in
@@ -95,6 +104,7 @@ set.
 - Password guessing is limited per account.
 - Policy decisions come from a pure function with no model, network or clock involved.
 - Paths are resolved before they are judged, and the judged version is the one forwarded.
+- An approved call runs at most once, and only if it is still permitted at that moment.
 - Unknown tools, invalid arguments and undeclared arguments are refused before reaching a tool.
 - The agent's key is never passed on to the tool server.
 

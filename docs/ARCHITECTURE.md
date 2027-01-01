@@ -26,8 +26,8 @@ special code: they connect to Sentinel's URL instead of the tool server's.
 
 ## Life of a tool call
 
-Steps 1 to 5 and forwarding work today. Approvals and the audit store are planned (milestones 4 and
-5); until then, calls needing approval are refused and outcomes go to the log.
+Everything here works today except the audit store (steps 6 and 8), which is milestone 5. Until then,
+decisions and outcomes go to the log.
 
 1. **Authenticate.** API key → user → role. Failure: HTTP 401.
 2. **Identify the tool.** Unknown tools are denied.
@@ -64,14 +64,37 @@ what would happen to a call without running it.
 Limit: policies see only the paths in the arguments named by `PATH_ARGUMENTS`. If a tool takes paths
 under another name, add that name before connecting it.
 
-### Approvals *(planned)*
+### Approvals
 
-Waiting for a human can outlast any HTTP request, so the agent is answered at once with a
-"pending" result and a request ID. On approval, the *gateway* runs the exact arguments it stored,
-and the agent fetches the result through a gateway tool. The agent never resends the call, so it
-cannot swap the arguments after approval. Replay protection: pending → approved → executing is a
-conditional database update that only one caller can win. Requests expire, and policy is evaluated
-again before execution.
+Waiting for a person can outlast any HTTP request, so the agent is answered at once: not run yet,
+and here is a request ID. When an administrator approves, the *gateway* runs the call it stored. The
+agent never sends it again, so it cannot swap the arguments after approval. It follows up with the
+gateway's own tool, `sentinel_check_approval`, which shows an agent only its own requests.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: policy requires approval
+    pending --> rejected: administrator rejects
+    pending --> expired: nobody decides in time
+    pending --> blocked: approved, but no longer permitted
+    pending --> executing: approved and claimed
+    executing --> succeeded
+    executing --> tool_error: tool reported a failure
+    executing --> unknown: no usable answer
+```
+
+- **At most one run.** Approving claims the request with one conditional `UPDATE` that requires it to
+  be pending and unexpired. That commits before the tool is called, so neither a double click nor a
+  crash can run it twice. The price is honesty about doubt: an interrupted call ends as `unknown`.
+- **Approval does not override later restrictions.** The key, account, role and policies are checked
+  again first. The call must also still normalise to exactly the arguments the approver saw.
+- **Expiry is worked out on reading**, not by a background job that could stop and leave old requests
+  open.
+- **The queue cannot be flooded.** Repeating a waiting call returns the same request, and each key may
+  have 20 waiting.
+
+Administrators may approve calls made with their own keys. A rule that requires a second person would
+suit larger teams, but would lock out an installation with one administrator.
 
 ## Decisions
 
@@ -134,8 +157,9 @@ SQLite behaves differently.
 | `user_sessions` | Dashboard logins: token hash and expiry. |
 | `api_keys` | Agent credentials: hash, display prefix, expiry, revocation, last use. |
 | `policies` | Rules for tool calls. A starting set is inserted once, by the migration. |
+| `approval_requests` | Held calls: arguments, status, who decided, result. |
 
-Planned: `approval_requests` (M4), `audit_events` (M5).
+Planned: `audit_events` (M5).
 
 ## Repository structure
 
@@ -150,7 +174,7 @@ backend/
     db/              models and engine
     gateway/         MCP endpoint, argument checks, tool server client
     policy/          policy engine (pure) and its database loader
-    approvals/       (M4)
+    approvals/       held calls and their state changes
     audit/           (M5)
   src/sentinel_sandbox/  virtual-filesystem MCP server, its own process
   migrations/        Alembic
