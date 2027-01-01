@@ -1,6 +1,5 @@
 """Policy management. Everyone signed in may read policies; administrators change them."""
 
-import logging
 import uuid
 from typing import Annotated
 
@@ -11,13 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinel.api.dependencies import DbDep, get_current_user, require
 from sentinel.api.schemas import DecisionOut, PolicyOut, PolicyTest
+from sentinel.audit.recorder import Actor, record
 from sentinel.auth.permissions import Permission
 from sentinel.db.models import Policy, User
 from sentinel.gateway.service import GatewayService
 from sentinel.gateway.tool_server import ToolServerError
 from sentinel.policy.model import PolicyDefinition
+from sentinel.policy.store import to_definition
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/policies", tags=["policies"])
 
 PolicyManagerDep = Annotated[User, Depends(require(Permission.MANAGE_POLICIES))]
@@ -51,8 +51,8 @@ async def replace_policy(
 async def delete_policy(policy_id: uuid.UUID, user: PolicyManagerDep, db: DbDep) -> None:
     policy = await _get(db, policy_id)
     await db.delete(policy)
+    _record_change(db, policy, user, "deleted")
     await db.commit()
-    _log_change(policy, user, "deleted")
 
 
 @router.post("/test", dependencies=[Depends(get_current_user)])
@@ -77,19 +77,24 @@ async def _get(db: AsyncSession, policy_id: uuid.UUID) -> Policy:
 
 async def _save(db: AsyncSession, policy: Policy, user: User, action: str) -> PolicyOut:
     try:
-        await db.commit()
+        await db.flush()
     except IntegrityError as error:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "A policy with that name already exists"
         ) from error
+    _record_change(db, policy, user, action)
+    await db.commit()
     await db.refresh(policy)
-    _log_change(policy, user, action)
     return PolicyOut.model_validate(policy)
 
 
-def _log_change(policy: Policy, user: User, action: str) -> None:
-    logger.info(
-        "policy %s",
-        action,
-        extra={"policy_id": policy.id, "policy": policy.name, "user_id": user.id},
+def _record_change(db: AsyncSession, policy: Policy, user: User, action: str) -> None:
+    """Keep the whole definition, so the log shows which rules applied at any past moment."""
+    definition = to_definition(policy).model_dump(mode="json")
+    record(
+        db,
+        Actor.from_user(user),
+        f"policy.{action}",
+        resource=policy.name,
+        details={"id": str(policy.id), **definition},
     )

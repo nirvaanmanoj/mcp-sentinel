@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinel.api.schemas import Email, Password
+from sentinel.audit.recorder import SYSTEM, record
 from sentinel.auth.credentials import hash_password
 from sentinel.config import Settings, get_settings
 from sentinel.db.models import Role, User
@@ -43,6 +44,7 @@ async def ensure_admin(db: AsyncSession, settings: Settings) -> bool:
             role=Role.ADMIN,
         )
     )
+    record(db, SYSTEM, "user.created", resource=email, details={"role": Role.ADMIN})
     await db.commit()
     logger.info("administrator created")
     return True

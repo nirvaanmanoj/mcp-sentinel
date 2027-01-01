@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from sentinel.api import api_keys, approvals, auth, gateway, health, policies, users
+from sentinel.api import api_keys, approvals, audit, auth, gateway, health, policies, users
 from sentinel.auth.throttle import AttemptThrottle
 from sentinel.config import Settings, get_settings
 from sentinel.db.session import create_engine
@@ -87,7 +87,7 @@ def create_app(
 
     app.include_router(health.router)
     api = APIRouter(prefix="/api/v1")
-    for module in (auth, users, api_keys, policies, approvals, gateway):
+    for module in (auth, users, api_keys, policies, approvals, audit, gateway):
         api.include_router(module.router)
     app.include_router(api)
     app.add_route(MCP_PATH, gateway_endpoint.app)  # type: ignore[arg-type]  # accepts ASGI apps

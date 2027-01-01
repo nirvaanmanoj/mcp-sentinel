@@ -3,6 +3,8 @@
 A request moves one way only: pending -> rejected, blocked or executing -> an outcome. Every step is
 a single UPDATE that names the status it expects, so of several simultaneous attempts exactly one
 succeeds and the others change nothing.
+
+The functions here leave committing to the caller, who adds the matching audit event first.
 """
 
 import json
@@ -66,7 +68,7 @@ async def open_request(
         expires_at=func.now() + time_to_live,
     )
     db.add(request)
-    await db.commit()
+    await db.flush()
     await db.refresh(request)
     return request
 
@@ -108,9 +110,7 @@ async def decide(
         .returning(ApprovalRequest.id)
         .execution_options(synchronize_session=False)
     )
-    won = result.scalar_one_or_none() is not None
-    await db.commit()
-    return won
+    return result.scalar_one_or_none() is not None
 
 
 async def record_outcome(
@@ -122,4 +122,3 @@ async def record_outcome(
         .values(status=status, result=result, finished_at=func.now())
         .execution_options(synchronize_session=False)
     )
-    await db.commit()

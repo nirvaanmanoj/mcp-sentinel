@@ -2,19 +2,21 @@
 
 import logging
 import time
-import uuid
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from enum import StrEnum
 from typing import Any
 
 from mcp.types import CallToolResult, TextContent, Tool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from sentinel.approvals import store as approvals
+from sentinel.audit import recorder as audit
+from sentinel.audit.queries import APPROVED, TOOL_CALL
+from sentinel.audit.recorder import Actor
+from sentinel.audit.redaction import redact_arguments
 from sentinel.auth.service import AgentIdentity, find_agent
-from sentinel.db.models import ApprovalRequest, ApprovalStatus, Role
+from sentinel.db.models import ApprovalRequest, ApprovalStatus, OutcomeStatus, Role, User
 from sentinel.gateway.approval_tool import (
     CHECK_APPROVAL,
     describe_held_call,
@@ -30,24 +32,8 @@ from sentinel.policy.store import load_enabled_policies
 
 logger = logging.getLogger(__name__)
 
-_MAX_LOGGED_NAME = 128
 _MAX_NOTE = 300
 _MAX_STORED_RESULT = 256 * 1024
-
-
-class Outcome(StrEnum):
-    BLOCKED = "blocked"
-    HELD = "held"  # waiting for approval
-    SUCCEEDED = "succeeded"
-    TOOL_ERROR = "tool_error"  # the tool ran and reported a failure
-    UNAVAILABLE = "unavailable"  # no usable answer; the tool may or may not have run
-
-
-_APPROVAL_STATUS = {
-    Outcome.SUCCEEDED: ApprovalStatus.SUCCEEDED,
-    Outcome.TOOL_ERROR: ApprovalStatus.TOOL_ERROR,
-    Outcome.UNAVAILABLE: ApprovalStatus.UNKNOWN,
-}
 
 
 @dataclass(frozen=True)
@@ -78,7 +64,8 @@ class GatewayService:
         """Validate a call and apply the policies, without running anything."""
 
         def refuse(reason: str) -> Assessment:
-            return Assessment(Decision(Effect.DENY, reason), {})
+            # Arguments as far as they were understood, for the audit log.
+            return Assessment(Decision(Effect.DENY, reason), arguments)
 
         tool = (await self._tool_server.tools()).get(name)
         if tool is None:
@@ -101,77 +88,113 @@ class GatewayService:
         """Run a call if policy allows it, hold it if a person must decide, or refuse it."""
         if name == CHECK_APPROVAL.name:
             return await self._check_approval(agent, arguments)
-        started = time.perf_counter()
-        decision: Decision | None = None
-        try:
-            assessment = await self.assess(agent.role, name, arguments)
-        except ToolServerError:
-            logger.exception("could not list tools")
-            outcome, result = (
-                Outcome.UNAVAILABLE,
-                _error("The tool server is unavailable. The tool was not run."),
+        assessment = await self._assess_or_refuse(agent.role, name, arguments)
+        decision = assessment.decision
+        held: ApprovalRequest | None = None
+        # The event is committed before anything runs. If it cannot be written this raises, and the
+        # call goes no further: nothing may happen without a trace.
+        async with self._session_factory() as db:
+            if decision.effect is Effect.REQUIRE_APPROVAL:
+                try:
+                    held = await approvals.open_request(
+                        db, agent, name, assessment.arguments, decision, self._approval_time_to_live
+                    )
+                except approvals.TooManyPendingError:
+                    decision = Decision(
+                        Effect.DENY, "Too many of your calls are already waiting for approval."
+                    )
+            event = audit.record(
+                db,
+                Actor.from_agent(agent),
+                TOOL_CALL,
+                resource=self._describe_resource(assessment.arguments),
+                details=redact_arguments(assessment.arguments, self._path_arguments),
+                tool=name,
+                decision=decision,
+                approval_id=held.id if held else None,
             )
-        else:
-            decision = assessment.decision
-            if decision.effect is Effect.ALLOW:
-                outcome, result = await self._forward(name, assessment.arguments)
-            elif decision.effect is Effect.REQUIRE_APPROVAL:
-                outcome, result = await self._hold(agent, name, assessment)
-            else:
-                source = f" (policy: {decision.policy})" if decision.policy else ""
-                outcome, result = (
-                    Outcome.BLOCKED,
-                    _error(f"Blocked by MCP Sentinel: {decision.reason}{source}"),
-                )
-        # Argument values stay out of the log, since they can hold sensitive content.
-        logger.info(
-            "tool call",
-            extra={
-                "tool": name[:_MAX_LOGGED_NAME],
-                "decision": decision.effect if decision else None,
-                "policy": decision.policy if decision else None,
-                "outcome": outcome,
-                "user_id": agent.user_id,
-                "api_key_id": agent.api_key_id,
-                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-            },
-        )
+            await db.commit()
+
+        if held:
+            return describe_held_call(held)
+        if decision.effect is not Effect.ALLOW:
+            source = f" (policy: {decision.policy})" if decision.policy else ""
+            return _error(f"Blocked by MCP Sentinel: {decision.reason}{source}")
+        status, result, duration_ms = await self._forward(name, assessment.arguments)
+        await audit.try_record_outcome(self._session_factory, event.id, status, duration_ms)
         return result
 
-    async def run_approved(self, request: ApprovalRequest, approver_id: uuid.UUID) -> bool:
+    async def _assess_or_refuse(
+        self, role: Role, name: str, arguments: dict[str, Any]
+    ) -> Assessment:
+        """Turn any failure to assess a call into a refusal, so that it is audited like others."""
+        try:
+            return await self.assess(role, name, arguments)
+        except ToolServerError:
+            logger.exception("could not list tools")
+            reason = "The tool server is unavailable. The tool was not run."
+        except Exception:
+            logger.exception("could not evaluate policies")
+            reason = "The policies could not be evaluated. The tool was not run."
+        return Assessment(Decision(Effect.DENY, reason), arguments)
+
+    async def run_approved(self, request: ApprovalRequest, approver: User) -> bool:
         """Run a held call that a person approved. False if it was no longer theirs to decide.
 
         Raises ToolServerError, leaving the request waiting, if the call cannot be checked.
         """
         problem = await self._find_change_since_held(request)
+        status = ApprovalStatus.BLOCKED if problem else ApprovalStatus.EXECUTING
+        # This commits before the tool runs. Whatever happens next, including a crash, the request
+        # can never be claimed again, and the approval is on record.
         async with self._session_factory() as db:
-            if problem:
-                return await approvals.decide(
-                    db, request.id, ApprovalStatus.BLOCKED, approver_id, problem
-                )
-            # This commits before the tool runs. Whatever happens next, including a crash, the
-            # request can never be claimed again.
-            if not await approvals.decide(db, request.id, ApprovalStatus.EXECUTING, approver_id):
+            if not await approvals.decide(db, request.id, status, approver.id, problem):
                 return False
-        started = time.perf_counter()
-        outcome, result = await self._forward(request.tool, request.arguments)
-        logger.info(
-            "approved call",
-            extra={
-                "approval_id": request.id,
-                "tool": request.tool,
-                "outcome": outcome,
-                "approver_id": approver_id,
-                "user_id": request.user_id,
-                "api_key_id": request.api_key_id,
-                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-            },
-        )
+            event = audit.record(
+                db,
+                Actor.from_user(approver),
+                "approval.blocked" if problem else APPROVED,
+                resource=self._describe_resource(request.arguments),
+                details={"note": problem} if problem else {},
+                tool=request.tool,
+                approval_id=request.id,
+            )
+            await db.commit()
+        if problem:
+            return True
+
+        outcome, result, duration_ms = await self._forward(request.tool, request.arguments)
         async with self._session_factory() as db:
             await approvals.record_outcome(
-                db, request.id, _APPROVAL_STATUS[outcome], _storable(result)
+                db, request.id, ApprovalStatus(outcome), _storable(result)
             )
+            audit.record_outcome(db, event.id, outcome, duration_ms)
+            await db.commit()
         return True
+
+    async def reject(self, request: ApprovalRequest, rejecter: User, note: str | None) -> bool:
+        """Refuse a held call for good. False if it was no longer waiting."""
+        async with self._session_factory() as db:
+            if not await approvals.decide(
+                db, request.id, ApprovalStatus.REJECTED, rejecter.id, note
+            ):
+                return False
+            audit.record(
+                db,
+                Actor.from_user(rejecter),
+                "approval.rejected",
+                resource=self._describe_resource(request.arguments),
+                details={"note": note} if note else {},
+                tool=request.tool,
+                approval_id=request.id,
+            )
+            await db.commit()
+        return True
+
+    def _describe_resource(self, arguments: dict[str, Any]) -> str | None:
+        """The paths a call refers to."""
+        values = (arguments.get(name) for name in self._path_arguments)
+        return ", ".join(value for value in values if isinstance(value, str)) or None
 
     async def _find_change_since_held(self, request: ApprovalRequest) -> str | None:
         """Time has passed, so check everything again. Returns why the call may not run."""
@@ -186,26 +209,6 @@ class GatewayService:
             # For example, the tool gained an argument whose default the approver never saw.
             return "The tool has changed since this was requested."
         return None
-
-    async def _hold(
-        self, agent: AgentIdentity, name: str, assessment: Assessment
-    ) -> tuple[Outcome, CallToolResult]:
-        async with self._session_factory() as db:
-            try:
-                request = await approvals.open_request(
-                    db,
-                    agent,
-                    name,
-                    assessment.arguments,
-                    assessment.decision,
-                    self._approval_time_to_live,
-                )
-            except approvals.TooManyPendingError:
-                return Outcome.BLOCKED, _error(
-                    "Blocked by MCP Sentinel: too many of your calls are already waiting for "
-                    "approval."
-                )
-        return Outcome.HELD, describe_held_call(request)
 
     async def _check_approval(
         self, agent: AgentIdentity, arguments: dict[str, Any]
@@ -223,15 +226,19 @@ class GatewayService:
 
     async def _forward(
         self, name: str, arguments: dict[str, Any]
-    ) -> tuple[Outcome, CallToolResult]:
+    ) -> tuple[OutcomeStatus, CallToolResult, float]:
+        """Run the tool. Returns how it ended, its answer and the time taken in milliseconds."""
+        started = time.perf_counter()
         try:
             result = await self._tool_server.call(name, arguments)
+            status = OutcomeStatus.TOOL_ERROR if result.is_error else OutcomeStatus.SUCCEEDED
         except ToolServerError:
             logger.exception("tool call failed")
-            return Outcome.UNAVAILABLE, _error(
+            status = OutcomeStatus.UNKNOWN
+            result = _error(
                 "The tool server did not give a usable answer. The tool may or may not have run."
             )
-        return (Outcome.TOOL_ERROR if result.is_error else Outcome.SUCCEEDED), result
+        return status, result, (time.perf_counter() - started) * 1000
 
 
 def _storable(result: CallToolResult) -> dict[str, Any]:

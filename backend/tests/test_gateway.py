@@ -1,6 +1,5 @@
 """The gateway as agents see it: a real MCP client, the real app and the real sandbox."""
 
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -150,20 +149,6 @@ async def test_agent_key_is_never_passed_to_the_tool_server(
     for request in sandbox.requests:
         assert request.headers["Authorization"] == f"Bearer {TOOL_SERVER_TOKEN}"
         assert key not in str(request.headers) + request.content.decode()
-
-
-async def test_log_names_the_caller_but_not_the_arguments(
-    app: FastAPI, key: str, developer: Account, caplog: pytest.LogCaptureFixture
-) -> None:
-    logging.getLogger().addHandler(caplog.handler)  # create_app replaced the handlers
-    async with connect(app, key) as agent:
-        await agent.call_tool("write_file", {"path": "/public/x", "content": "top-secret"})
-    logged = [vars(record) for record in caplog.records if record.message == "tool call"]
-    assert [(str(e["user_id"]), e["tool"], e["outcome"]) for e in logged] == [
-        (developer.id, "write_file", "succeeded")
-    ]
-    assert "top-secret" not in str(logged)
-    assert key not in caplog.text
 
 
 async def test_unreachable_tool_server_is_reported_not_fatal(

@@ -5,7 +5,6 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx2 import AsyncClient
-from mcp import MCPError
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -229,6 +228,7 @@ async def test_an_unreadable_policy_blocks_calls(
     )
     await db.commit()
     async with connect(app, await key_for(client, admin, admin)) as agent:
-        with pytest.raises(MCPError):
-            await agent.call_tool(READ, {"path": "/public/welcome.txt"})
+        result = await agent.call_tool(READ, {"path": "/public/welcome.txt"})
+    assert result.is_error
+    assert "could not be evaluated" in text_of(result)
     assert sandbox.tool_calls() == 0

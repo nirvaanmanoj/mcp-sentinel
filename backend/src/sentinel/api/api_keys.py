@@ -9,9 +9,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinel.api.dependencies import DbDep, require
 from sentinel.api.schemas import ApiKeyCreate, ApiKeyCreated, ApiKeyOut
+from sentinel.audit.recorder import Actor, record
 from sentinel.auth.permissions import Permission, has_permission
 from sentinel.auth.service import issue_api_key
 from sentinel.db.models import ApiKey, User
@@ -46,6 +48,8 @@ async def create_api_key(body: ApiKeyCreate, user: KeyManagerDep, db: DbDep) -> 
 
     raw_key, api_key = issue_api_key(owner, body.name, body.expires_at)
     db.add(api_key)
+    await db.flush()
+    _record_change(db, api_key, user, "created", owner=owner.email)
     await db.commit()
     await db.refresh(api_key)
     return ApiKeyCreated(**ApiKeyOut.model_validate(api_key).model_dump(), key=raw_key)
@@ -63,4 +67,17 @@ async def revoke_api_key(key_id: uuid.UUID, user: KeyManagerDep, db: DbDep) -> N
         raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
     if api_key.revoked_at is None:
         api_key.revoked_at = func.now()
+        _record_change(db, api_key, user, "revoked")
         await db.commit()
+
+
+def _record_change(
+    db: AsyncSession, api_key: ApiKey, user: User, action: str, **details: str
+) -> None:
+    record(
+        db,
+        Actor.from_user(user),
+        f"api_key.{action}",
+        resource=api_key.name,
+        details={"id": str(api_key.id), "prefix": api_key.prefix, **details},
+    )

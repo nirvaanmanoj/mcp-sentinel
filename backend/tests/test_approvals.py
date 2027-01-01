@@ -388,7 +388,7 @@ async def test_queue_is_limited_per_agent(agent: Agent, db: AsyncSession) -> Non
         for number in range(MAX_PENDING_PER_KEY):
             await client.call_tool("delete_file", {"path": f"/public/{number}"})
         refused = await client.call_tool("delete_file", {"path": "/public/one-more"})
-    assert "too many" in text_of(refused)
+    assert "Too many" in text_of(refused)
     count = await db.scalar(select(func.count()).select_from(ApprovalRequest))
     assert count == MAX_PENDING_PER_KEY
 

@@ -1,6 +1,5 @@
 """The approval queue. Administrators decide; everyone else can follow their own requests."""
 
-import logging
 import uuid
 from typing import Annotated
 
@@ -16,7 +15,6 @@ from sentinel.db.models import ApprovalRequest, ApprovalStatus, User
 from sentinel.gateway.service import GatewayService
 from sentinel.gateway.tool_server import ToolServerError
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["approvals"])
 
 ApproverDep = Annotated[User, Depends(require(Permission.DECIDE_APPROVALS))]
@@ -65,7 +63,7 @@ async def approve(
     row = await _get(db, request_id)
     service: GatewayService = request.app.state.gateway_service
     try:
-        decided = await service.run_approved(row, user.id)
+        decided = await service.run_approved(row, user)
     except ToolServerError as error:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -78,13 +76,13 @@ async def approve(
 
 @router.post("/{request_id}/reject")
 async def reject(
-    request_id: uuid.UUID, body: Rejection, user: ApproverDep, db: DbDep
+    request_id: uuid.UUID, body: Rejection, user: ApproverDep, db: DbDep, request: Request
 ) -> ApprovalOut:
     """Refuse a request. It can never run afterwards. The agent can see the note."""
-    await _get(db, request_id)
-    if not await store.decide(db, request_id, ApprovalStatus.REJECTED, user.id, body.note):
+    row = await _get(db, request_id)
+    service: GatewayService = request.app.state.gateway_service
+    if not await service.reject(row, user, body.note):
         raise _already_decided()
-    logger.info("approval rejected", extra={"approval_id": request_id, "user_id": user.id})
     return ApprovalOut.from_row(await _get(db, request_id))
 
 

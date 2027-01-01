@@ -131,6 +131,12 @@ async def app(
     app = create_app(settings, tool_server_transport=sandbox)
     async with app.state.engine.begin() as connection:
         await connection.execute(text("TRUNCATE users, user_sessions, api_keys, approval_requests"))
+        # Only the tables' owner can do this, which is what makes the log append-only.
+        for action in ("DISABLE", "ENABLE"):
+            for table in ("audit_events", "audit_outcomes"):
+                await connection.execute(text(f"ALTER TABLE {table} {action} TRIGGER append_only"))
+            if action == "DISABLE":
+                await connection.execute(text("TRUNCATE audit_events, audit_outcomes"))
         # Put back the migration's policies, which a test may have changed.
         await connection.execute(text("TRUNCATE policies"))
         await connection.execute(insert(Policy), default_policies)

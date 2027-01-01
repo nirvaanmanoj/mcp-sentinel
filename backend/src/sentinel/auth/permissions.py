@@ -15,6 +15,7 @@ class Permission(StrEnum):
     MANAGE_ALL_API_KEYS = "api_keys:manage_all"
     MANAGE_POLICIES = "policies:manage"
     DECIDE_APPROVALS = "approvals:decide"
+    VIEW_ALL_AUDIT = "audit:view_all"
 
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {

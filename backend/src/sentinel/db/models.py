@@ -7,10 +7,12 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
+    Identity,
     Index,
     MetaData,
     String,
@@ -141,7 +143,7 @@ class ApprovalStatus(StrEnum):
 
 
 # Comfortably longer than the gateway waits for a tool.
-_EXECUTION_LIMIT = timedelta(minutes=2)
+EXECUTION_LIMIT = timedelta(minutes=2)
 
 
 class ApprovalRequest(Base):
@@ -187,7 +189,7 @@ class ApprovalRequest(Base):
         case(
             (and_(status == "pending", expires_at <= func.now()), "expired"),
             # The server stopped between starting the call and recording its outcome.
-            (and_(status == "executing", decided_at < func.now() - _EXECUTION_LIMIT), "unknown"),
+            (and_(status == "executing", decided_at < func.now() - EXECUTION_LIMIT), "unknown"),
             else_=status,
         )
     )
@@ -195,3 +197,50 @@ class ApprovalRequest(Base):
     user: Mapped[User] = relationship(foreign_keys=[user_id], lazy="raise")
     api_key: Mapped[ApiKey] = relationship(lazy="raise")
     decided_by: Mapped[User | None] = relationship(foreign_keys=[decided_by_id], lazy="raise")
+
+
+class AuditEvent(Base):
+    """Something that happened. Database triggers refuse any change to a row.
+
+    There are no foreign keys: the log must stand on its own, whatever happens to other tables.
+    """
+
+    __tablename__ = "audit_events"
+    __table_args__ = (Index("ix_audit_events_actor_user_id_id", "actor_user_id", "id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(server_default=func.now(), index=True)
+    request_id: Mapped[str | None] = mapped_column(String(32))
+    actor: Mapped[str] = mapped_column(String(320))
+    actor_user_id: Mapped[uuid.UUID | None]
+    api_key_id: Mapped[uuid.UUID | None]
+    api_key_name: Mapped[str | None] = mapped_column(String(100))
+    action: Mapped[str] = mapped_column(String(50))
+    resource: Mapped[str | None] = mapped_column(String(1000))
+    details: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # Only for tool calls and decisions about them.
+    tool: Mapped[str | None] = mapped_column(String(128))
+    decision: Mapped[str | None] = mapped_column(String(20))
+    policy: Mapped[str | None] = mapped_column(String(100))
+    reason: Mapped[str | None] = mapped_column(String(300))
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
+
+
+class OutcomeStatus(StrEnum):
+    SUCCEEDED = "succeeded"
+    TOOL_ERROR = "tool_error"  # the tool ran and reported a failure
+    UNKNOWN = "unknown"  # no usable answer; the tool may or may not have run
+
+
+class AuditOutcome(Base):
+    """How a forwarded call ended. At most one per event, and just as unchangeable."""
+
+    __tablename__ = "audit_outcomes"
+
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("audit_events.id", ondelete="RESTRICT"), primary_key=True
+    )
+    finished_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    status: Mapped[str] = mapped_column(String(20))
+    duration_ms: Mapped[int]
+    error: Mapped[str | None] = mapped_column(String(300))

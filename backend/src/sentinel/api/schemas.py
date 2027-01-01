@@ -19,6 +19,7 @@ from pydantic import (
     StringConstraints,
 )
 
+from sentinel.audit.queries import EventRow
 from sentinel.db.models import ApprovalRequest, ApprovalStatus, Role
 from sentinel.policy.model import Effect, Explanation, PolicyDefinition
 
@@ -179,3 +180,58 @@ class ApprovalOut(ResponseModel):
             finished_at=row.finished_at,
             result=row.result,
         )
+
+
+class AuditEventOut(ResponseModel):
+    id: int
+    occurred_at: datetime
+    request_id: str | None
+    actor: str
+    api_key_name: str | None
+    action: str
+    resource: str | None
+    details: dict[str, Any] = Field(description="Redacted arguments, or what was changed.")
+    tool: str | None
+    decision: Effect | None
+    policy: str | None
+    reason: str | None
+    approval_id: uuid.UUID | None
+    execution: str | None = Field(description="Whether the tool ran, and how that ended.")
+    duration_ms: int | None
+    error: str | None
+
+    @classmethod
+    def from_row(cls, row: EventRow) -> "AuditEventOut":
+        event, outcome = row.event, row.outcome
+        return cls(
+            id=event.id,
+            occurred_at=event.occurred_at,
+            request_id=event.request_id,
+            actor=event.actor,
+            api_key_name=event.api_key_name,
+            action=event.action,
+            resource=event.resource,
+            details=event.details,
+            tool=event.tool,
+            decision=Effect(event.decision) if event.decision else None,
+            policy=event.policy,
+            reason=event.reason,
+            approval_id=event.approval_id,
+            execution=row.execution,
+            duration_ms=outcome.duration_ms if outcome else None,
+            error=outcome.error if outcome else None,
+        )
+
+
+class AuditPage(ResponseModel):
+    events: list[AuditEventOut]
+    next_before: int | None = Field(description="Pass as `before` for the next page.")
+
+
+class AuditSummary(ResponseModel):
+    hours: int
+    total: int
+    allowed: int
+    denied: int
+    held: int
+    pending_approvals: int

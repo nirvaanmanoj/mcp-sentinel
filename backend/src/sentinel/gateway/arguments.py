@@ -6,7 +6,7 @@ MCP SDK v2 advertises schemas but does not enforce them, so the gateway does.
 from typing import Any
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import best_match
+from jsonschema.exceptions import ValidationError, best_match
 from jsonschema.validators import validator_for
 from referencing import Registry
 
@@ -44,7 +44,8 @@ def find_problem(schema: dict[str, Any], arguments: dict[str, Any]) -> str | Non
         return "the tool's input schema cannot be evaluated"
     if error is not None:
         location = ".".join(str(part) for part in error.absolute_path)
-        return f"{location}: {error.message}" if location else error.message
+        problem = _describe(error)
+        return f"{location}: {problem}" if location else problem
 
     # JSON Schema permits undeclared properties by default. Refuse them: a tool might act on an
     # argument that no one reviewing the policy knows about.
@@ -53,3 +54,12 @@ def find_problem(schema: dict[str, Any], arguments: dict[str, Any]) -> str | Non
         if unknown:
             return f"unexpected argument: {unknown[0]!r}"
     return None
+
+
+def _describe(error: ValidationError) -> str:
+    """Say what was expected. The library's messages quote the value, which may be a secret and
+    would end up in the audit log.
+    """
+    if error.validator == "required":
+        return error.message  # names the missing argument, and quotes no value
+    return f"must satisfy {error.validator}: {str(error.validator_value)[:100]}"

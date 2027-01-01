@@ -18,6 +18,7 @@ from sentinel.api.schemas import (
     PasswordChange,
     UserOut,
 )
+from sentinel.audit.recorder import Actor, record
 from sentinel.auth.credentials import hash_password, verify_password
 from sentinel.auth.permissions import ROLE_PERMISSIONS
 from sentinel.auth.service import end_all_sessions, log_in
@@ -73,4 +74,5 @@ async def change_password(
     clear_attempts()
     user.password_hash = await hash_password(body.new_password.get_secret_value())
     await end_all_sessions(db, user.id)
+    record(db, Actor.from_user(user), "user.password_changed", resource=user.email)
     await db.commit()
