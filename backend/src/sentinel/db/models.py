@@ -3,8 +3,10 @@
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
-from sqlalchemy import DateTime, Enum, ForeignKey, MetaData, String, func
+from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, MetaData, String, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -86,3 +88,24 @@ class ApiKey(Base):
     revoked_at: Mapped[datetime | None]
 
     user: Mapped[User] = relationship(lazy="raise")
+
+
+class Policy(Base):
+    """A rule about tool calls. Its meaning is defined by sentinel.policy.model."""
+
+    __tablename__ = "policies"
+    __table_args__ = (
+        CheckConstraint("effect IN ('allow', 'deny', 'require_approval')", name="effect"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    explanation: Mapped[str] = mapped_column(String(300))
+    effect: Mapped[str] = mapped_column(String(20))
+    roles: Mapped[list[str]] = mapped_column(JSONB)
+    tools: Mapped[list[str]] = mapped_column(JSONB)
+    paths: Mapped[list[str]] = mapped_column(JSONB)
+    conditions: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    enabled: Mapped[bool]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())

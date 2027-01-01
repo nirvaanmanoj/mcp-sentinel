@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # The MCP server behind the gateway, and the secret that proves calls come from the gateway.
     tool_server_url: AnyHttpUrl
     tool_server_token: SecretStr = Field(min_length=32)
+    # Names of tool arguments that hold paths. Policies can only see paths listed here.
+    path_arguments: Annotated[list[str], NoDecode] = ["path", "directory"]
     log_level: str = "INFO"
     # Comma-separated list of browser origins allowed to call the API.
     cors_origins: Annotated[list[str], NoDecode] = []
@@ -45,6 +47,13 @@ class Settings(BaseSettings):
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
             return [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
+        return value
+
+    @field_validator("path_arguments", mode="before")
+    @classmethod
+    def _split_names(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [name.strip() for name in value.split(",") if name.strip()]
         return value
 
     @model_validator(mode="after")

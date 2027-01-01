@@ -13,6 +13,7 @@ class Permission(StrEnum):
     MANAGE_USERS = "users:manage"
     MANAGE_OWN_API_KEYS = "api_keys:manage_own"
     MANAGE_ALL_API_KEYS = "api_keys:manage_all"
+    MANAGE_POLICIES = "policies:manage"
 
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {

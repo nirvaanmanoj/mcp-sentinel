@@ -6,7 +6,7 @@ password_hash cannot leak by being forgotten.
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 from sentinel.db.models import Role
+from sentinel.policy.model import Effect, PolicyDefinition
 
 Email = Annotated[EmailStr, Field(max_length=320), AfterValidator(str.lower)]
 Password = Annotated[SecretStr, Field(min_length=12, max_length=128)]
@@ -115,3 +116,24 @@ class AgentIdentityOut(ResponseModel):
     role: Role
     api_key_id: uuid.UUID
     api_key_name: str
+
+
+class PolicyOut(PolicyDefinition):
+    # Unlike a request, the database row has columns this model does not list.
+    model_config = ConfigDict(extra="ignore", from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class PolicyTest(RequestModel):
+    role: Role
+    tool: Annotated[str, Field(max_length=128)]
+    arguments: dict[str, Any] = {}
+
+
+class DecisionOut(ResponseModel):
+    effect: Effect
+    reason: str
+    policy: str | None = Field(description="The deciding policy, or null if none matched.")

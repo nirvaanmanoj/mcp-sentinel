@@ -15,8 +15,10 @@ from mcp.client.streamable_http import streamable_http_client
 
 URL = os.environ.get("SENTINEL_URL", "http://localhost:8000/mcp")
 CALLS = [
-    ("list_files", {"directory": "/public"}),
     ("read_file", {"path": "/public/welcome.txt"}),
+    ("read_file", {"path": "/public/../restricted/credentials.txt"}),
+    ("delete_file", {"path": "/restricted/credentials.txt"}),
+    ("delete_file", {"path": "/protected/financial-report.txt"}),
     ("read_file", {"path": "/public/welcome.txt", "as_root": True}),
     ("format_disk", {}),
 ]

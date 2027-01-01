@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from sentinel.api import api_keys, auth, gateway, health, users
+from sentinel.api import api_keys, auth, gateway, health, policies, users
 from sentinel.auth.throttle import AttemptThrottle
 from sentinel.config import Settings, get_settings
 from sentinel.db.session import create_engine
@@ -45,7 +45,8 @@ def create_app(
         settings.tool_server_token.get_secret_value(),
         tool_server_transport,
     )
-    gateway_endpoint = GatewayEndpoint(GatewayService(tool_server), session_factory)
+    gateway_service = GatewayService(tool_server, session_factory, settings.path_arguments)
+    gateway_endpoint = GatewayEndpoint(gateway_service, session_factory)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -63,6 +64,7 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = session_factory
+    app.state.gateway_service = gateway_service
     app.state.password_throttle = AttemptThrottle()
     app.add_exception_handler(RequestValidationError, _validation_error)
 
@@ -71,7 +73,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-Request-ID"],
     )
@@ -79,7 +81,7 @@ def create_app(
 
     app.include_router(health.router)
     api = APIRouter(prefix="/api/v1")
-    for module in (auth, users, api_keys, gateway):
+    for module in (auth, users, api_keys, policies, gateway):
         api.include_router(module.router)
     app.include_router(api)
     app.add_route(MCP_PATH, gateway_endpoint.app)  # type: ignore[arg-type]  # accepts ASGI apps

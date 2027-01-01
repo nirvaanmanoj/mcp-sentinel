@@ -70,28 +70,24 @@ async def test_agent_lists_and_calls_tools(
     assert "sandbox" in text_of(result)
 
 
-async def test_writes_and_deletes_reach_the_sandbox(
-    app: FastAPI, key: str, files: VirtualFilesystem
-) -> None:
+async def test_writes_reach_the_sandbox(app: FastAPI, key: str, files: VirtualFilesystem) -> None:
     async with connect(app, key) as agent:
         await agent.call_tool("write_file", {"path": "/public/new.txt", "content": "hi"})
-        assert files.read("/public/new.txt") == "hi"
-        await agent.call_tool("delete_file", {"path": "/public/new.txt"})
-    assert "new.txt" not in files.list("/public")
+    assert files.read("/public/new.txt") == "hi"
 
 
 async def test_tool_errors_are_passed_on(app: FastAPI, key: str) -> None:
     async with connect(app, key) as agent:
-        result = await agent.call_tool("read_file", {"path": "/public/../restricted/x"})
+        result = await agent.call_tool("read_file", {"path": "/public/missing.txt"})
     assert result.is_error
-    assert "Invalid path" in text_of(result)
+    assert "No such file" in text_of(result)
 
 
 @pytest.mark.parametrize(
     ("name", "arguments", "reason"),
     [
-        ("format_disk", {}, "unknown tool"),
-        ("READ_FILE", {"path": "/public/welcome.txt"}, "unknown tool"),
+        ("format_disk", {}, "Unknown tool"),
+        ("READ_FILE", {"path": "/public/welcome.txt"}, "Unknown tool"),
         ("read_file", {}, "required"),
         ("read_file", {"path": 7}, "path"),
         ("read_file", {"path": "/public/welcome.txt", "force": True}, "unexpected argument"),

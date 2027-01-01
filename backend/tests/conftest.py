@@ -12,12 +12,12 @@ from alembic.config import Config
 from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncBaseTransport, AsyncClient, Request, Response
 from pydantic import AnyHttpUrl, SecretStr
-from sqlalchemy import make_url, text
+from sqlalchemy import create_engine, insert, make_url, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sentinel.auth.credentials import hash_password
 from sentinel.config import Environment, Settings
-from sentinel.db.models import Role, User
+from sentinel.db.models import Policy, Role, User
 from sentinel.main import create_app
 from sentinel_sandbox.filesystem import VirtualFilesystem
 from sentinel_sandbox.server import create_app as create_sandbox
@@ -74,6 +74,16 @@ def migrated_database(alembic_config: Config) -> None:
     command.upgrade(alembic_config, "head")
 
 
+@pytest.fixture(scope="session")
+def default_policies(settings: Settings, migrated_database: None) -> list[dict[str, Any]]:
+    """The policies a new installation starts with."""
+    engine = create_engine(settings.database_url.get_secret_value())
+    with engine.connect() as connection:
+        rows = [dict(row) for row in connection.execute(select(Policy.__table__)).mappings()]
+    engine.dispose()
+    return rows
+
+
 class RecordingTransport(AsyncBaseTransport):
     """Delivers requests to an in-process app and remembers them."""
 
@@ -103,11 +113,14 @@ async def sandbox(files: VirtualFilesystem) -> AsyncIterator[RecordingTransport]
 
 @pytest.fixture
 async def app(
-    settings: Settings, sandbox: RecordingTransport, migrated_database: None
+    settings: Settings, sandbox: RecordingTransport, default_policies: list[dict[str, Any]]
 ) -> AsyncIterator[FastAPI]:
     app = create_app(settings, tool_server_transport=sandbox)
     async with app.state.engine.begin() as connection:
         await connection.execute(text("TRUNCATE users, user_sessions, api_keys"))
+        # Put back the migration's policies, which a test may have changed.
+        await connection.execute(text("TRUNCATE policies"))
+        await connection.execute(insert(Policy), default_policies)
     async with app.router.lifespan_context(app):
         yield app
 
