@@ -1,13 +1,31 @@
 """Database tables."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, MetaData, String, func
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    MetaData,
+    String,
+    and_,
+    case,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    column_property,
+    mapped_column,
+    relationship,
+)
 
 
 class Base(DeclarativeBase):
@@ -109,3 +127,71 @@ class Policy(Base):
     enabled: Mapped[bool]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class ApprovalStatus(StrEnum):
+    PENDING = "pending"
+    EXPIRED = "expired"  # never stored: see ApprovalRequest.effective_status
+    REJECTED = "rejected"
+    BLOCKED = "blocked"  # approved, but by then no longer permitted
+    EXECUTING = "executing"
+    SUCCEEDED = "succeeded"
+    TOOL_ERROR = "tool_error"  # the tool ran and reported a failure
+    UNKNOWN = "unknown"  # no usable answer; the tool may or may not have run
+
+
+# Comfortably longer than the gateway waits for a tool.
+_EXECUTION_LIMIT = timedelta(minutes=2)
+
+
+class ApprovalRequest(Base):
+    """A tool call held until a person decides, and what came of it."""
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'rejected', 'blocked', 'executing', "
+            "'succeeded', 'tool_error', 'unknown')",
+            name="status",
+        ),
+        Index("ix_approval_requests_created_at", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    api_key_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="RESTRICT"), index=True
+    )
+    tool: Mapped[str] = mapped_column(String(128))
+    # Exactly what was judged, what the person sees and what will run.
+    # JSON rather than JSONB, which cannot hold the NUL characters a file may contain.
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSON)
+    policy: Mapped[str | None] = mapped_column(String(100))
+    reason: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column()
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column()
+    note: Mapped[str | None] = mapped_column(String(300))
+    finished_at: Mapped[datetime | None]
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+    # Time passing changes these two states, so they are worked out on reading. A background job
+    # doing it instead could stop, and leave old requests open to approval.
+    effective_status: Mapped[ApprovalStatus] = column_property(
+        case(
+            (and_(status == "pending", expires_at <= func.now()), "expired"),
+            # The server stopped between starting the call and recording its outcome.
+            (and_(status == "executing", decided_at < func.now() - _EXECUTION_LIMIT), "unknown"),
+            else_=status,
+        )
+    )
+
+    user: Mapped[User] = relationship(foreign_keys=[user_id], lazy="raise")
+    api_key: Mapped[ApiKey] = relationship(lazy="raise")
+    decided_by: Mapped[User | None] = relationship(foreign_keys=[decided_by_id], lazy="raise")

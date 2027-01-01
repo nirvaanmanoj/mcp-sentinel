@@ -12,6 +12,7 @@ import os
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult
 
 URL = os.environ.get("SENTINEL_URL", "http://localhost:8000/mcp")
 CALLS = [
@@ -33,8 +34,24 @@ async def main() -> None:
         print("Tools:", ", ".join(tool.name for tool in (await agent.list_tools()).tools))
         for name, arguments in CALLS:
             result = await agent.call_tool(name, arguments)
-            print(f"\n{name} {arguments}\n  {'REFUSED' if result.is_error else 'OK'}:", end=" ")
-            print(*(block.text.strip() for block in result.content if block.type == "text"))
+            print(f"\n{name} {arguments}\n  {'NOT RUN' if result.is_error else 'OK'}:", end=" ")
+            print(text_of(result))
+            if request_id := (result.meta or {}).get("mcp-sentinel/approval-request-id"):
+                print("  After a decision:", await wait_for_decision(agent, request_id))
+
+
+def text_of(result: CallToolResult) -> str:
+    return " ".join(block.text.strip() for block in result.content if block.type == "text")
+
+
+async def wait_for_decision(agent: Client, request_id: str) -> str:
+    """Ask every few seconds for up to a minute. Approve or reject it in the meantime."""
+    for _ in range(20):
+        answer = await agent.call_tool("sentinel_check_approval", {"request_id": request_id})
+        if not text_of(answer).startswith(("Still waiting", "Approved and running")):
+            break
+        await asyncio.sleep(3)
+    return text_of(answer)
 
 
 if __name__ == "__main__":

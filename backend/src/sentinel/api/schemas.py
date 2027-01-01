@@ -19,8 +19,8 @@ from pydantic import (
     StringConstraints,
 )
 
-from sentinel.db.models import Role
-from sentinel.policy.model import Effect, PolicyDefinition
+from sentinel.db.models import ApprovalRequest, ApprovalStatus, Role
+from sentinel.policy.model import Effect, Explanation, PolicyDefinition
 
 Email = Annotated[EmailStr, Field(max_length=320), AfterValidator(str.lower)]
 Password = Annotated[SecretStr, Field(min_length=12, max_length=128)]
@@ -137,3 +137,45 @@ class DecisionOut(ResponseModel):
     effect: Effect
     reason: str
     policy: str | None = Field(description="The deciding policy, or null if none matched.")
+
+
+class Rejection(RequestModel):
+    note: Annotated[Explanation | None, Field(description="Shown to the agent.")] = None
+
+
+class ApprovalOut(ResponseModel):
+    id: uuid.UUID
+    status: ApprovalStatus
+    requested_by: str
+    api_key_name: str
+    tool: str
+    arguments: dict[str, Any]
+    policy: str | None
+    reason: str
+    created_at: datetime
+    expires_at: datetime
+    decided_by: str | None
+    decided_at: datetime | None
+    note: str | None
+    finished_at: datetime | None
+    result: dict[str, Any] | None = Field(description="What the tool returned, if it was run.")
+
+    @classmethod
+    def from_row(cls, row: ApprovalRequest) -> "ApprovalOut":
+        return cls(
+            id=row.id,
+            status=row.effective_status,
+            requested_by=row.user.email,
+            api_key_name=row.api_key.name,
+            tool=row.tool,
+            arguments=row.arguments,
+            policy=row.policy,
+            reason=row.reason,
+            created_at=row.created_at,
+            expires_at=row.expires_at,
+            decided_by=row.decided_by.email if row.decided_by else None,
+            decided_at=row.decided_at,
+            note=row.note,
+            finished_at=row.finished_at,
+            result=row.result,
+        )

@@ -64,6 +64,7 @@ async def test_agent_lists_and_calls_tools(
             "read_file",
             "write_file",
             "delete_file",
+            "sentinel_check_approval",
         }
         result = await agent.call_tool("read_file", {"path": "/public/welcome.txt"})
     assert not result.is_error

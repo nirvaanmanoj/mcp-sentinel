@@ -3,6 +3,7 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import httpx2
 from fastapi import APIRouter, FastAPI, Request, status
@@ -11,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from sentinel.api import api_keys, auth, gateway, health, policies, users
+from sentinel.api import api_keys, approvals, auth, gateway, health, policies, users
 from sentinel.auth.throttle import AttemptThrottle
 from sentinel.config import Settings, get_settings
 from sentinel.db.session import create_engine
@@ -45,7 +46,12 @@ def create_app(
         settings.tool_server_token.get_secret_value(),
         tool_server_transport,
     )
-    gateway_service = GatewayService(tool_server, session_factory, settings.path_arguments)
+    gateway_service = GatewayService(
+        tool_server,
+        session_factory,
+        settings.path_arguments,
+        timedelta(minutes=settings.approval_ttl_minutes),
+    )
     gateway_endpoint = GatewayEndpoint(gateway_service, session_factory)
 
     @asynccontextmanager
@@ -81,7 +87,7 @@ def create_app(
 
     app.include_router(health.router)
     api = APIRouter(prefix="/api/v1")
-    for module in (auth, users, api_keys, policies, gateway):
+    for module in (auth, users, api_keys, policies, approvals, gateway):
         api.include_router(module.router)
     app.include_router(api)
     app.add_route(MCP_PATH, gateway_endpoint.app)  # type: ignore[arg-type]  # accepts ASGI apps

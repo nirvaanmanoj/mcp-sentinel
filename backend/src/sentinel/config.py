@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # Comma-separated list of browser origins allowed to call the API.
     cors_origins: Annotated[list[str], NoDecode] = []
     session_ttl_hours: int = Field(default=8, ge=1, le=168)
+    # How long a held call waits for a decision before it can no longer be approved.
+    approval_ttl_minutes: int = Field(default=60, ge=1, le=10_080)
     # Creates the first administrator on startup when no admin exists yet.
     bootstrap_admin_email: str | None = None
     bootstrap_admin_password: SecretStr | None = None

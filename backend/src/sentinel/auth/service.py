@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager
 
@@ -94,26 +94,9 @@ def issue_api_key(owner: User, name: str, expires_at: datetime | None) -> tuple[
 
 async def authenticate_api_key(db: AsyncSession, raw_key: str) -> AgentIdentity | None:
     """Resolve an API key, rejecting revoked and expired keys and deactivated owners."""
-    api_key = await db.scalar(
-        select(ApiKey)
-        .join(ApiKey.user)
-        .options(contains_eager(ApiKey.user))
-        .where(
-            ApiKey.key_hash == hash_token(raw_key),
-            ApiKey.revoked_at.is_(None),
-            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
-            User.is_active,
-        )
-    )
+    api_key = await _find_usable_key(db, ApiKey.key_hash == hash_token(raw_key))
     if api_key is None:
         return None
-    identity = AgentIdentity(
-        user_id=api_key.user.id,
-        user_email=api_key.user.email,
-        role=api_key.user.role,
-        api_key_id=api_key.id,
-        api_key_name=api_key.name,
-    )
     # Accurate to a minute, so a busy agent does not cause a write on every call.
     stale_before = datetime.now(UTC) - _LAST_USED_RESOLUTION
     if api_key.last_used_at is None or api_key.last_used_at < stale_before:
@@ -121,4 +104,34 @@ async def authenticate_api_key(db: AsyncSession, raw_key: str) -> AgentIdentity 
             update(ApiKey).where(ApiKey.id == api_key.id).values(last_used_at=func.now())
         )
         await db.commit()
-    return identity
+    return _identity(api_key)
+
+
+async def find_agent(db: AsyncSession, api_key_id: uuid.UUID) -> AgentIdentity | None:
+    """The agent's identity and role as of now, if its key would still be accepted."""
+    api_key = await _find_usable_key(db, ApiKey.id == api_key_id)
+    return _identity(api_key) if api_key else None
+
+
+async def _find_usable_key(db: AsyncSession, which: ColumnElement[bool]) -> ApiKey | None:
+    return await db.scalar(
+        select(ApiKey)
+        .join(ApiKey.user)
+        .options(contains_eager(ApiKey.user))
+        .where(
+            which,
+            ApiKey.revoked_at.is_(None),
+            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
+            User.is_active,
+        )
+    )
+
+
+def _identity(api_key: ApiKey) -> AgentIdentity:
+    return AgentIdentity(
+        user_id=api_key.user.id,
+        user_email=api_key.user.email,
+        role=api_key.user.role,
+        api_key_id=api_key.id,
+        api_key_name=api_key.name,
+    )

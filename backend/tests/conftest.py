@@ -6,11 +6,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
-from httpx2 import ASGITransport, AsyncBaseTransport, AsyncClient, Request, Response
+from httpx2 import (
+    ASGITransport,
+    AsyncBaseTransport,
+    AsyncClient,
+    ConnectError,
+    Request,
+    Response,
+)
 from pydantic import AnyHttpUrl, SecretStr
 from sqlalchemy import create_engine, insert, make_url, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -90,9 +98,14 @@ class RecordingTransport(AsyncBaseTransport):
     def __init__(self, app: Any) -> None:
         self._inner = ASGITransport(app=app)
         self.requests: list[Request] = []
+        self.delay = 0.0
+        self.down = False
 
     async def handle_async_request(self, request: Request) -> Response:
+        if self.down:
+            raise ConnectError("connection refused")
         self.requests.append(request)
+        await anyio.sleep(self.delay)
         return await self._inner.handle_async_request(request)
 
     def tool_calls(self) -> int:
@@ -117,7 +130,7 @@ async def app(
 ) -> AsyncIterator[FastAPI]:
     app = create_app(settings, tool_server_transport=sandbox)
     async with app.state.engine.begin() as connection:
-        await connection.execute(text("TRUNCATE users, user_sessions, api_keys"))
+        await connection.execute(text("TRUNCATE users, user_sessions, api_keys, approval_requests"))
         # Put back the migration's policies, which a test may have changed.
         await connection.execute(text("TRUNCATE policies"))
         await connection.execute(insert(Policy), default_policies)
