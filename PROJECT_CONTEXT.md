@@ -10,8 +10,8 @@ their MCP tool calls, asks humans to approve sensitive ones, and audits everythi
 
 - **Done:** M0 foundation, M1 backend, database and authentication.
 - **Next:** M2, sandbox MCP server and gateway.
-- **Last verified commit:** `1353363` (see `git log` for anything newer).
-- **GitHub:** no remote yet. CI is written and linted but has never run on GitHub.
+- **Last verified commit:** `d75c8a8` (see `git log` for anything newer).
+- **GitHub:** https://github.com/nirvaanmanoj/mcp-sentinel, default branch `main`. CI runs on every push.
 - **Deployment:** none. URLs: none.
 
 ## Stack
