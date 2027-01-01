@@ -9,9 +9,10 @@ their MCP tool calls, asks humans to approve sensitive ones, and audits everythi
 ## Status
 
 - **Done:** M0 foundation; M1 backend, database, authentication; M2 sandbox and gateway;
-  M3 policy engine; M4 human approval; M5 audit log.
-- **Next:** M6, dashboard.
-- **Last verified commit:** `e83fda3` (see `git log` for anything newer).
+  M3 policy engine; M4 human approval; M5 audit log;
+  M6 dashboard.
+- **Next:** M7, end-to-end tests.
+- **Last verified commit:** `bb7ca87` (see `git log` for anything newer).
 - **GitHub:** https://github.com/nirvaanmanoj/mcp-sentinel, default branch `main`. CI runs on every push.
 - **Deployment:** none. URLs: none.
 
@@ -20,7 +21,8 @@ their MCP tool calls, asks humans to approve sensitive ones, and audits everythi
 Python 3.13 in Docker (3.12+ supported), FastAPI 0.170, SQLAlchemy 2.1 async, psycopg 3.3,
 Alembic 1.20, Pydantic 2.14, argon2-cffi, PostgreSQL 17 in Compose and CI, uv, ruff, mypy strict,
 pytest with anyio. Exact versions: `backend/uv.lock`. MCP SDK `mcp` 2.4,
-jsonschema. To add in M6: React, Vite, Tailwind.
+jsonschema. Dashboard: React 19, TypeScript 5.9 (newer ones break the tools), Vite 8, Tailwind 4,
+TanStack Query, openapi-fetch, Vitest. Exact versions: `frontend/package-lock.json`.
 
 ## Code map (`backend/src/sentinel/`)
 
@@ -42,6 +44,10 @@ jsonschema. To add in M6: React, Vite, Tailwind.
 
 `backend/src/sentinel_sandbox/` is the separate sandbox program (`start-sandbox.sh`, port 8001 in
 Compose). `examples/agent.py` is a demo client.
+
+`frontend/src/`: `api/client.ts` typed calls and error messages · `api/session.ts` login token ·
+`auth.tsx` login gate and permissions · `hooks.ts` submitting, pending approvals · `components/` ·
+`pages/`. `components/ExactText.tsx` shows untrusted text safely; use it for anything from an agent.
 
 **Tables:** `users`, `user_sessions`, `api_keys` (migration `0001`); `policies` with six defaults (`0002`);
 `approval_requests` (`0003`); `audit_events`, `audit_outcomes` with append-only triggers (`0004`).
@@ -69,7 +75,8 @@ Interactive docs: `/docs`.
 
 `DATABASE_URL`, `TOOL_SERVER_URL`, `TOOL_SERVER_TOKEN` (required; the token also on the sandbox),
 `ENVIRONMENT`, `LOG_LEVEL`, `PATH_ARGUMENTS`, `APPROVAL_TTL_MINUTES`, `CORS_ORIGINS`, `SESSION_TTL_HOURS`,
-`BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`. Container: `PORT`. Tests:
+`BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`. Container: `PORT`. Dashboard build:
+`VITE_API_URL` (backend address, no path; required for `npm run build`). Tests:
 `TEST_DATABASE_URL`.
 
 ## Commands (in `backend/`)
@@ -78,6 +85,14 @@ Interactive docs: `/docs`.
 uv sync
 uv run ruff check . ../examples && uv run ruff format --check . ../examples && uv run mypy && uv run pytest
 uv run alembic revision --autogenerate --rev-id 0005 -m "description"
+```
+
+After changing the API: `uv run python scripts/export_openapi.py`, then `npm run types` in `frontend/`.
+
+In `frontend/`:
+
+```bash
+npm run lint && npm test && VITE_API_URL=http://localhost:8000 npm run build
 ```
 
 Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full stack: see README.
@@ -97,17 +112,18 @@ Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full st
 - Reactivating a user also re-enables their unrevoked API keys.
 - The application's database role owns the audit tables, so it could remove their triggers. Use a
   separate role in M8.
+- `frame-ancestors` cannot be set from the page, so M8 must send it as a header, with the rest of the
+  Content Security Policy.
+- `openapi-typescript` is in maintenance mode. It only runs during development.
 - Logins, failed logins and `sentinel_check_approval` calls are not audited.
 - Paths are stored in full in the audit log. Audit events are never deleted.
 
-## Next steps (M6)
+## Next steps (M7)
 
-1. `frontend/`: React, TypeScript, Vite, Tailwind. Add lint, type check, tests and build to CI.
-2. Login, and a session kept only as long as needed. Every view handles loading, empty and error.
-3. Overview (`/audit/summary`, recent events), approvals queue with exact arguments and
-   approve/reject, audit search with paging (`next_before`), policies with the dry run.
-4. Users, and API keys (shown once). Hide what the role cannot do; the API still enforces it.
-5. Playwright check of approve and reject against the full stack.
+1. Run the five demo scenarios in CI against the Compose stack: an SDK client as the agent and
+   Playwright as the administrator. Both have been done by hand against the built dashboard.
+2. Include an accessibility check (axe) and fail on Content Security Policy errors.
+3. Check that data and audit history survive a restart of the containers.
 
 MCP SDK v2 traps:
 

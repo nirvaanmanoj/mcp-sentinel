@@ -109,6 +109,23 @@ Limit: the application's database role also runs the migrations, so it owns thes
 statements are refused, but someone holding the database password could remove the triggers first.
 Running the application as a second role that does not own the tables would close this.
 
+### Dashboard
+
+A static React application that uses only the public API. It hides what a role cannot do, but the API
+decides. Its types are generated from the API description in `frontend/openapi.json`, and tests fail
+when either side changes alone.
+
+What an agent sends is shown to the person who decides, so the dashboard treats it as hostile:
+
+- **Exact text.** Approvals show the arguments as text made by the server. Browsers round large numbers
+  when they parse JSON, so the approver could otherwise see a different number from the one used.
+- **Nothing hidden.** Invisible characters, and those that reverse the direction of text, appear as
+  highlighted codes. Long arguments say how long they are.
+- **Confirmation shows the call again.** The list refreshes by itself, so a button could move just
+  before a click.
+
+Limit: letters from different alphabets that look alike are not pointed out.
+
 ## Decisions
 
 **One backend process for gateway and API.** They share policies, approvals and the database, and
@@ -128,8 +145,9 @@ is one indexed query per request.
 
 **Bearer header instead of a cookie.** The frontend and API will be on different sites, where
 browsers increasingly block cookies. A header also rules out cross-site request forgery. The cost
-is that an XSS bug could read the token, so sessions are short and the dashboard will ship a strict
-Content Security Policy.
+is that an XSS bug could read the token, so sessions are short, the token stays in one
+tab's `sessionStorage`, and the built dashboard has a Content Security Policy that runs only its own
+code and connects only to the API.
 
 **Role permissions in code, tool permissions in data.** What an administrator can do in the
 dashboard is part of the product. Which tools a role can use is configuration, so it belongs in
@@ -194,6 +212,11 @@ backend/
   migrations/        Alembic
   tests/
 examples/            an agent that connects through the gateway
-frontend/            (M6) React dashboard
+frontend/
+  openapi.json       API description, written by backend/scripts/export_openapi.py
+  src/api/           typed client and login token
+  src/components/    shared parts of pages
+  src/pages/         one file per page
+  tests/
 docs/
 ```

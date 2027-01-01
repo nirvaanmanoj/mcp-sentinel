@@ -10,8 +10,8 @@ language model decides what is safe.
 
 > **Status: early development.** Agents can connect through the gateway, which authenticates them,
 > applies configurable policies, holds sensitive calls for human approval and forwards permitted ones
-> to a sandbox, recording everything in an append-only audit log. The dashboard is not built yet, so
-> approvals go through the API for now. See the [roadmap](docs/ROADMAP.md).
+> to a sandbox, recording everything in an append-only audit log. A dashboard shows and controls all
+> of it. It is not deployed yet. See the [roadmap](docs/ROADMAP.md).
 
 ## Run it locally
 
@@ -28,12 +28,20 @@ Set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` (12 characters or mor
 docker compose up --build
 ```
 
-Open <http://localhost:8000/docs> to explore the API. Log in with `POST /api/v1/auth/login`, then
-paste the token into **Authorize**.
+In a second terminal, start the dashboard (needs [Node.js](https://nodejs.org) 22 or newer):
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open <http://localhost:5173> and sign in with that email and password. The API is described at
+<http://localhost:8000/docs>.
 
 ## Connect an agent
 
-Create a key with `POST /api/v1/api-keys`, then run the example agent (needs
+Create a key under **API keys** in the dashboard, then run the example agent (needs
 [uv](https://docs.astral.sh/uv/)):
 
 ```bash
@@ -43,8 +51,8 @@ SENTINEL_API_KEY=mcps_... uv run python ../examples/agent.py
 
 It reads a file, then shows calls being refused, including one that reaches for a restricted area
 through a disguised path. Deleting a protected file needs approval, so the agent waits up to a minute
-for you to decide. Any MCP client
-that supports Streamable HTTP and custom headers can connect the same way:
+for you to decide under **Approvals**. Any MCP client that supports Streamable HTTP and custom headers
+can connect the same way:
 
 - URL: `http://localhost:8000/mcp`
 - Header: `Authorization: Bearer mcps_...`
@@ -54,8 +62,8 @@ The sandbox's files exist only in memory. It never touches real files, and resta
 ## Policies
 
 Every call is denied unless a policy allows it. If several match, the strictest wins: deny, then
-require approval, then allow. Administrators manage policies through `/api/v1/policies`, and changes
-apply to the next call.
+require approval, then allow. Administrators manage policies in the dashboard or through
+`/api/v1/policies`, and changes apply to the next call.
 
 ```json
 {
@@ -69,14 +77,14 @@ apply to the next call.
 ```
 
 Policies can also test arguments (`equals`, `contains`, `longer_than`). To see what would happen to a
-call without running it, use `POST /api/v1/policies/test`. A new installation starts with six
+call without running it, use **Try a call** on the Policies page, or `POST /api/v1/policies/test`. A new installation starts with six
 policies for the sandbox.
 
 ## Approvals
 
-When a policy requires approval, the agent is told that its call is waiting. An administrator finds it
-with `GET /api/v1/approvals?status=pending` and decides with
-`POST /api/v1/approvals/{id}/approve` or `/reject`. On approval, Sentinel runs exactly the call that
+When a policy requires approval, the agent is told that its call is waiting. An administrator sees
+the exact call under **Approvals** and approves or rejects it. The API offers the same under
+`/api/v1/approvals`. On approval, Sentinel runs exactly the call that
 was shown, at most once. Requests expire after an hour by default. The agent follows up with the
 `sentinel_check_approval` tool.
 
@@ -121,5 +129,5 @@ set.
 
 ## Built with
 
-Python, FastAPI, SQLAlchemy, PostgreSQL, Docker and the official MCP Python SDK. A React
-dashboard is planned.
+Python, FastAPI, SQLAlchemy, PostgreSQL, Docker and the official MCP Python SDK. The dashboard uses
+React, TypeScript, Vite and Tailwind CSS.
