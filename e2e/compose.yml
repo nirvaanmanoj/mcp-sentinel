@@ -1,0 +1,15 @@
+# Changes to ../docker-compose.yml for a throwaway copy, so that the tests can run next to a
+# development stack without touching its ports or data. Used by run.sh.
+name: sentinel-e2e
+
+services:
+  db:
+    ports: !override []
+
+  api:
+    env_file: !override []
+    environment:
+      CORS_ORIGINS: http://localhost:5183
+      BOOTSTRAP_ADMIN_EMAIL: ${E2E_ADMIN_EMAIL}
+      BOOTSTRAP_ADMIN_PASSWORD: ${E2E_ADMIN_PASSWORD}
+    ports: !override ['127.0.0.1:8100:8000']

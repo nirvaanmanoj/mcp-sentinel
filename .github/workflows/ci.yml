@@ -65,11 +65,29 @@ jobs:
         env:
           VITE_API_URL: http://localhost:8000
 
-  image:
+  # Builds the images and the dashboard, and tests them together from the outside.
+  end-to-end:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: e2e
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - run: docker build ./backend
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - run: npm ci && npm --prefix ../frontend ci
+      - run: npm run check
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: ./run.sh
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure()
+        with:
+          name: end-to-end-report
+          path: e2e/playwright-report
+          retention-days: 7

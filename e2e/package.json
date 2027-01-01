@@ -1,0 +1,23 @@
+{
+  "name": "mcp-sentinel-e2e",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "tsc && prettier --check .",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@playwright/test": "1.63.0",
+    "@types/node": "^26.6.12",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.0"
+  },
+  "overrides": {
+    "playwright-core": "1.63.0"
+  }
+}

@@ -21,3 +21,8 @@ node_modules/
 .idea/
 .vscode/
 .DS_Store
+
+# End-to-end tests
+e2e/.dashboard/
+e2e/test-results/
+e2e/playwright-report/
