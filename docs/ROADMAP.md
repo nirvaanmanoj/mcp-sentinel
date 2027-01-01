@@ -12,8 +12,8 @@ committed.
 | 4 | Approvals | Nothing runs before approval; each approval runs once under concurrency; expiry; rejection | Done |
 | 5 | Audit log | Every call leaves an event, including failures; redaction; the database refuses to update or delete events | Done |
 | 6 | Dashboard | Overview, logs, policies, approvals and configuration, all on live data | Done |
-| 7 | End-to-end tests | The five demo scenarios run in CI from a real MCP client | Next |
-| 8 | Deployment | Public URLs pass the same scenarios; data survives a redeploy | |
+| 7 | End-to-end tests | The five demo scenarios run in CI from a real MCP client | Done |
+| 8 | Deployment | Public URLs pass the same scenarios; data survives a redeploy | Next |
 | 9 | Polish | README with screenshots, demo script, integration guide | |
 
 Two deliberate adjustments:

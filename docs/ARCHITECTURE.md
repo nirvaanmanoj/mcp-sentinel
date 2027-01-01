@@ -126,6 +126,19 @@ What an agent sends is shown to the person who decides, so the dashboard treats 
 
 Limit: letters from different alphabets that look alike are not pointed out.
 
+## Testing
+
+| Layer | Runs against | Shows |
+| --- | --- | --- |
+| `backend/tests` | The application in memory, a real PostgreSQL | Every rule, including races and failures |
+| `frontend/tests` | The dashboard in a simulated browser, a stand-in API | What people see, and when nothing may be sent |
+| `e2e/tests` | The built containers and dashboard | The demo scenarios, with a real agent and a real browser |
+
+The end-to-end agent is the official TypeScript MCP client, while the gateway uses the Python one, so
+the tests also show that independent implementations work together. They fail on any browser error,
+including anything the Content Security Policy blocks. They create their own users, keys, files and
+policies, so they can run against a deployed site too.
+
 ## Decisions
 
 **One backend process for gateway and API.** They share policies, approvals and the database, and
@@ -211,6 +224,7 @@ backend/
   src/sentinel_sandbox/  virtual-filesystem MCP server, its own process
   migrations/        Alembic
   tests/
+e2e/                 end-to-end tests, run.sh starts everything they need
 examples/            an agent that connects through the gateway
 frontend/
   openapi.json       API description, written by backend/scripts/export_openapi.py

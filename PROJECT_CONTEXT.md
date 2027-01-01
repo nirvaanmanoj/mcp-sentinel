@@ -10,9 +10,9 @@ their MCP tool calls, asks humans to approve sensitive ones, and audits everythi
 
 - **Done:** M0 foundation; M1 backend, database, authentication; M2 sandbox and gateway;
   M3 policy engine; M4 human approval; M5 audit log;
-  M6 dashboard.
-- **Next:** M7, end-to-end tests.
-- **Last verified commit:** `bb7ca87` (see `git log` for anything newer).
+  M6 dashboard; M7 end-to-end tests.
+- **Next:** M8, deployment.
+- **Last verified commit:** `3a92c1c` (see `git log` for anything newer).
 - **GitHub:** https://github.com/nirvaanmanoj/mcp-sentinel, default branch `main`. CI runs on every push.
 - **Deployment:** none. URLs: none.
 
@@ -95,6 +95,16 @@ In `frontend/`:
 npm run lint && npm test && VITE_API_URL=http://localhost:8000 npm run build
 ```
 
+In `e2e/` (needs Docker; uses ports 8100 and 5183 and its own throwaway database):
+
+```bash
+npm ci && npx playwright install --only-shell chromium && npm run check && ./run.sh
+```
+
+Against a site that is already up, set `E2E_DASHBOARD_URL`, `E2E_API_URL`, `E2E_ADMIN_EMAIL` and
+`E2E_ADMIN_PASSWORD`, then `npm test`. It leaves deactivated users and audit events behind.
+Keep `@playwright/test` and the `playwright-core` override at the same version.
+
 Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full stack: see README.
 
 ## Known limitations
@@ -118,12 +128,15 @@ Tests need PostgreSQL with role `sentinel` and database `sentinel_test`. Full st
 - Logins, failed logins and `sentinel_check_approval` calls are not audited.
 - Paths are stored in full in the audit log. Audit events are never deleted.
 
-## Next steps (M7)
+## Next steps (M8)
 
-1. Run the five demo scenarios in CI against the Compose stack: an SDK client as the agent and
-   Playwright as the administrator. Both have been done by hand against the built dashboard.
-2. Include an accessibility check (axe) and fail on Content Security Policy errors.
-3. Check that data and audit history survive a restart of the containers.
+1. The owner creates free Neon and Render accounts. Check current free-tier limits first.
+2. `render.yaml`: backend, sandbox (reachable only with its token) and the dashboard as a static site
+   with security headers, including `frame-ancestors` and a rewrite of all paths to `index.html`.
+3. Two database roles, so that the application does not own the audit tables: one for migrations, one
+   for the application.
+4. Secrets are set in Render, never in the repository. Set `CORS_ORIGINS` to the dashboard's address.
+5. Run `e2e/` against the public addresses. Redeploy and check that data survives.
 
 MCP SDK v2 traps:
 

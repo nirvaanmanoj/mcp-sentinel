@@ -110,6 +110,14 @@ uv run pytest
 Tests use `postgresql://sentinel:sentinel@localhost/sentinel_test` unless `TEST_DATABASE_URL` is
 set.
 
+The end-to-end tests build everything, then run a real agent and a real browser against it:
+
+```bash
+cd e2e
+npm ci && npm --prefix ../frontend ci && npx playwright install --only-shell chromium
+./run.sh
+```
+
 ## Security design so far
 
 - Agents and humans use separate credentials that are not interchangeable, so an agent cannot use
