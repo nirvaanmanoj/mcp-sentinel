@@ -26,26 +26,43 @@ special code: they connect to Sentinel's URL instead of the tool server's.
 
 ## Life of a tool call
 
-Steps 1, 2, 3 and forwarding work today. Steps 4 to 6, approvals and stored outcomes are planned
-(milestones 3–5); until then, outcomes go to the log.
+Steps 1 to 5 and forwarding work today. Approvals and the audit store are planned (milestones 4 and
+5); until then, calls needing approval are refused and outcomes go to the log.
 
 1. **Authenticate.** API key → user → role. Failure: HTTP 401.
 2. **Identify the tool.** Unknown tools are denied.
-3. **Validate arguments** against the tool's JSON Schema. The MCP SDK v2 advertises schemas but
+3. **Normalise.** Fill in the schema's defaults and make paths canonical, so `/public/../secret` is
+   judged as `/secret`. The normalised call is also what gets forwarded.
+4. **Validate arguments** against the tool's JSON Schema. The MCP SDK v2 advertises schemas but
    does not enforce them, so the gateway does. Arguments the schema does not declare are refused.
-4. **Normalise resources.** Paths are made canonical *before* matching, so `/public/../secret`
-   is judged as `/secret`. The canonical value is also what gets forwarded.
 5. **Evaluate policy** to get ALLOW, DENY or REQUIRE_APPROVAL, with a reason.
 6. **Write the audit event.** If this fails, the call is not forwarded.
 7. **Act.** Forward, refuse, or create a pending approval.
 8. **Record the outcome** and duration.
 
-### Policy evaluation *(planned)*
+### Policy evaluation
 
-A policy has match conditions (roles, tools, path patterns, argument conditions), an effect and
-an explanation. Among matching policies the strictest effect wins:
-**DENY > REQUIRE_APPROVAL > ALLOW**, and no match means DENY. Order never matters, so adding an
-ALLOW can never silently cancel a DENY.
+A policy has an effect, an explanation, and the calls it applies to: roles, tool names, path patterns
+and argument conditions. All of these must match.
+
+- **The strictest effect wins: DENY, then REQUIRE_APPROVAL, then ALLOW.** Policies have no order or
+  priority, so adding an ALLOW can never cancel a DENY.
+- **No match means DENY.**
+- **Each path is judged on its own** and the strictest result stands. Permission for one path never
+  carries another along.
+- **What is judged is what runs.** Schema defaults are filled in and paths made canonical first, and
+  that exact version is forwarded. Listing files without naming a directory is judged as listing `/`.
+- **A policy that cannot be read blocks every call.** Skipping it could silently remove a DENY.
+
+In path patterns `*` matches within one segment and `**` matches any number of segments, so
+`/public/**` covers `/public` and everything below it. Matching is case-sensitive.
+
+The engine is a pure function: policies and a request in, a decision out. It uses no database, clock
+or network, so it can be tested exhaustively. `POST /api/v1/policies/test` runs the same code to show
+what would happen to a call without running it.
+
+Limit: policies see only the paths in the arguments named by `PATH_ARGUMENTS`. If a tool takes paths
+under another name, add that name before connecting it.
 
 ### Approvals *(planned)*
 
@@ -116,8 +133,9 @@ SQLite behaves differently.
 | `users` | People, with a role. Deactivated, never deleted, so history stays attributable. |
 | `user_sessions` | Dashboard logins: token hash and expiry. |
 | `api_keys` | Agent credentials: hash, display prefix, expiry, revocation, last use. |
+| `policies` | Rules for tool calls. A starting set is inserted once, by the migration. |
 
-Planned: `policies` (M3), `approval_requests` (M4), `audit_events` (M5).
+Planned: `approval_requests` (M4), `audit_events` (M5).
 
 ## Repository structure
 
@@ -131,7 +149,7 @@ backend/
     auth/            credentials, permissions, throttling
     db/              models and engine
     gateway/         MCP endpoint, argument checks, tool server client
-    policy/          (M3) policy engine, no I/O
+    policy/          policy engine (pure) and its database loader
     approvals/       (M4)
     audit/           (M5)
   src/sentinel_sandbox/  virtual-filesystem MCP server, its own process

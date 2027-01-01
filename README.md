@@ -9,8 +9,8 @@ asks a human about sensitive operations, and records what happened. The rules ar
 language model decides what is safe.
 
 > **Status: early development.** Agents can connect through the gateway, which authenticates them,
-> checks every call against the tool's schema and forwards valid ones to a sandbox. Policies, human
-> approval and the audit log are not built yet, so **any valid key can use every tool**. See the
+> applies configurable policies and forwards permitted calls to a sandbox. Human approval, the audit
+> log and the dashboard are not built yet, so calls that need approval are refused for now. See the
 > [roadmap](docs/ROADMAP.md).
 
 ## Run it locally
@@ -41,13 +41,35 @@ cd backend
 SENTINEL_API_KEY=mcps_... uv run python ../examples/agent.py
 ```
 
-It lists and reads files in the sandbox, then shows two invalid calls being refused. Any MCP client
+It reads a file, then shows calls being refused: one into a restricted area through a disguised path,
+one that needs human approval, and some that are invalid. Any MCP client
 that supports Streamable HTTP and custom headers can connect the same way:
 
 - URL: `http://localhost:8000/mcp`
 - Header: `Authorization: Bearer mcps_...`
 
 The sandbox's files exist only in memory. It never touches real files, and restarting it resets them.
+
+## Policies
+
+Every call is denied unless a policy allows it. If several match, the strictest wins: deny, then
+require approval, then allow. Administrators manage policies through `/api/v1/policies`, and changes
+apply to the next call.
+
+```json
+{
+  "name": "Approve deletions",
+  "explanation": "Deleting a file cannot be undone, so a person must confirm it.",
+  "effect": "require_approval",
+  "roles": ["admin", "developer"],
+  "tools": ["delete_file"],
+  "paths": ["/public/**", "/projects/**"]
+}
+```
+
+Policies can also test arguments (`equals`, `contains`, `longer_than`). To see what would happen to a
+call without running it, use `POST /api/v1/policies/test`. A new installation starts with six
+policies for the sandbox.
 
 ## Development
 
@@ -71,6 +93,8 @@ set.
   key is shown once.
 - Revoking a key, deactivating a user or changing a role takes effect on the next request.
 - Password guessing is limited per account.
+- Policy decisions come from a pure function with no model, network or clock involved.
+- Paths are resolved before they are judged, and the judged version is the one forwarded.
 - Unknown tools, invalid arguments and undeclared arguments are refused before reaching a tool.
 - The agent's key is never passed on to the tool server.
 
