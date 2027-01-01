@@ -12,7 +12,7 @@ FROM python:3.13-slim
 RUN useradd --system --no-create-home sentinel
 WORKDIR /app
 COPY --from=build /app/.venv ./.venv
-COPY alembic.ini start.sh ./
+COPY alembic.ini start.sh start-sandbox.sh ./
 COPY migrations ./migrations
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8000
 USER sentinel

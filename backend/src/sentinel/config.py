@@ -4,7 +4,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     environment: Environment = Environment.DEVELOPMENT
     # SecretStr because the URL embeds the database password: repr() and logs show ****.
     database_url: SecretStr
+    # The MCP server behind the gateway, and the secret that proves calls come from the gateway.
+    tool_server_url: AnyHttpUrl
+    tool_server_token: SecretStr = Field(min_length=32)
     log_level: str = "INFO"
     # Comma-separated list of browser origins allowed to call the API.
     cors_origins: Annotated[list[str], NoDecode] = []

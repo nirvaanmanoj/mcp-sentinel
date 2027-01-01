@@ -4,13 +4,14 @@ import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
-from httpx2 import ASGITransport, AsyncClient
-from pydantic import SecretStr
+from httpx2 import ASGITransport, AsyncBaseTransport, AsyncClient, Request, Response
+from pydantic import AnyHttpUrl, SecretStr
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,8 +19,11 @@ from sentinel.auth.credentials import hash_password
 from sentinel.config import Environment, Settings
 from sentinel.db.models import Role, User
 from sentinel.main import create_app
+from sentinel_sandbox.filesystem import VirtualFilesystem
+from sentinel_sandbox.server import create_app as create_sandbox
 
 PASSWORD = "correct-horse-battery"
+TOOL_SERVER_TOKEN = "test-tool-server-token-0123456789"
 
 
 @dataclass
@@ -50,6 +54,8 @@ def settings() -> Settings:
         _env_file=None,
         environment=Environment.TEST,
         database_url=SecretStr(url),
+        tool_server_url=AnyHttpUrl("http://sandbox/mcp"),
+        tool_server_token=SecretStr(TOOL_SERVER_TOKEN),
         cors_origins=["https://dashboard.example.com"],
     )
 
@@ -68,13 +74,42 @@ def migrated_database(alembic_config: Config) -> None:
     command.upgrade(alembic_config, "head")
 
 
+class RecordingTransport(AsyncBaseTransport):
+    """Delivers requests to an in-process app and remembers them."""
+
+    def __init__(self, app: Any) -> None:
+        self._inner = ASGITransport(app=app)
+        self.requests: list[Request] = []
+
+    async def handle_async_request(self, request: Request) -> Response:
+        self.requests.append(request)
+        return await self._inner.handle_async_request(request)
+
+    def tool_calls(self) -> int:
+        return sum(b'"tools/call"' in request.content for request in self.requests)
+
+
 @pytest.fixture
-async def app(settings: Settings, migrated_database: None) -> AsyncIterator[FastAPI]:
-    app = create_app(settings)
+def files() -> VirtualFilesystem:
+    return VirtualFilesystem()
+
+
+@pytest.fixture
+async def sandbox(files: VirtualFilesystem) -> AsyncIterator[RecordingTransport]:
+    app = create_sandbox(TOOL_SERVER_TOKEN, files)
+    async with app.router.lifespan_context(app):
+        yield RecordingTransport(app)
+
+
+@pytest.fixture
+async def app(
+    settings: Settings, sandbox: RecordingTransport, migrated_database: None
+) -> AsyncIterator[FastAPI]:
+    app = create_app(settings, tool_server_transport=sandbox)
     async with app.state.engine.begin() as connection:
         await connection.execute(text("TRUNCATE users, user_sessions, api_keys"))
-    yield app
-    await app.state.engine.dispose()
+    async with app.router.lifespan_context(app):
+        yield app
 
 
 @pytest.fixture

@@ -1,4 +1,4 @@
-# Local development stack. The database password here is for local use only.
+# Local development stack. The password and token here are for local use only.
 services:
   db:
     image: postgres:17-alpine
@@ -19,9 +19,20 @@ services:
     env_file: ./backend/.env
     environment:
       DATABASE_URL: postgresql://sentinel:sentinel@db:5432/sentinel
+      TOOL_SERVER_URL: http://sandbox:8001/mcp
+      TOOL_SERVER_TOKEN: &tool-server-token local-development-only-token-not-secret
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       db: { condition: service_healthy }
+      sandbox: { condition: service_healthy }
+
+  # Same image, different program. No published port: only the gateway can reach it.
+  sandbox:
+    build: ./backend
+    command: ["./start-sandbox.sh"]
+    environment:
+      PORT: "8001"
+      TOOL_SERVER_TOKEN: *tool-server-token
 
 volumes:
   db-data:

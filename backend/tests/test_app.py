@@ -23,7 +23,12 @@ URL = "postgresql://user:hunter2@db.example.com/app"
 
 
 def make_settings(**values: object) -> Settings:
-    return Settings(_env_file=None, **({"database_url": URL} | values))  # type: ignore[arg-type]
+    defaults: dict[str, object] = {
+        "database_url": URL,
+        "tool_server_url": "http://sandbox/mcp",
+        "tool_server_token": "hunter2" * 5,
+    }
+    return Settings(_env_file=None, **(defaults | values))  # type: ignore[arg-type]
 
 
 @pytest.mark.usefixtures("migrated_database")
@@ -43,6 +48,7 @@ def test_settings_normalise_and_hide_the_database_url() -> None:
     [
         {"database_url": "sqlite:///app.db"},
         {"cors_origins": "*"},
+        {"tool_server_token": "short"},
         {"bootstrap_admin_email": "admin@example.com"},
     ],
 )

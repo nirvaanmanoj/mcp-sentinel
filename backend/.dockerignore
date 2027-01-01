@@ -3,6 +3,7 @@
 !uv.lock
 !alembic.ini
 !start.sh
+!start-sandbox.sh
 !src
 !migrations
 **/__pycache__

@@ -4,6 +4,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx2
 from fastapi import APIRouter, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +15,9 @@ from sentinel.api import api_keys, auth, gateway, health, users
 from sentinel.auth.throttle import AttemptThrottle
 from sentinel.config import Settings, get_settings
 from sentinel.db.session import create_engine
+from sentinel.gateway.endpoint import MCP_PATH, GatewayEndpoint
+from sentinel.gateway.service import GatewayService
+from sentinel.gateway.tool_server import ToolServer
 from sentinel.logging import configure_logging
 from sentinel.middleware import RequestContextMiddleware
 
@@ -27,15 +31,27 @@ async def _validation_error(_: Request, error: Exception) -> JSONResponse:
     return JSONResponse({"detail": detail}, status.HTTP_422_UNPROCESSABLE_CONTENT)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    tool_server_transport: httpx2.AsyncBaseTransport | None = None,
+) -> FastAPI:
+    """Build the application. Tests pass a transport to reach a tool server without a network."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
     engine = create_engine(settings.database_url.get_secret_value())
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    tool_server = ToolServer(
+        str(settings.tool_server_url),
+        settings.tool_server_token.get_secret_value(),
+        tool_server_transport,
+    )
+    gateway_endpoint = GatewayEndpoint(GatewayService(tool_server), session_factory)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         logger.info("started", extra={"environment": settings.environment})
-        yield
+        async with gateway_endpoint.run():
+            yield
         await engine.dispose()
 
     app = FastAPI(
@@ -46,7 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.engine = engine
-    app.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    app.state.session_factory = session_factory
     app.state.password_throttle = AttemptThrottle()
     app.add_exception_handler(RequestValidationError, _validation_error)
 
@@ -66,4 +82,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for module in (auth, users, api_keys, gateway):
         api.include_router(module.router)
     app.include_router(api)
+    app.add_route(MCP_PATH, gateway_endpoint.app)  # type: ignore[arg-type]  # accepts ASGI apps
     return app
